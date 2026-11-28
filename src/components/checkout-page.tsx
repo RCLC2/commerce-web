@@ -150,7 +150,26 @@ export function CheckoutPage() {
       ? formatArrivalDate(arrivalDates[0])
       : `${formatArrivalDate(arrivalDates[0])} ~ ${formatArrivalDate(arrivalDates[arrivalDates.length - 1])}`
     : undefined;
-  const productTotal = items.reduce((sum, item) => sum + item.price_at_added * item.quantity, 0);
+  const snapshotTotal = items.reduce((sum, item) => sum + item.price_at_added * item.quantity, 0);
+  const quoteInput = selectedAddress ? {
+    cart_item_ids: items.map((item) => item.id),
+    shipping_address: {
+      receiver: selectedAddress.receiver,
+      phone: selectedAddress.phone,
+      zip_code: selectedAddress.zip_code,
+      line1: selectedAddress.line1,
+      line2: selectedAddress.line2,
+    },
+  } : undefined;
+  const quoteEnabled = Boolean(effectiveToken && !createdOrderCode && cart.isSuccess && addresses.isSuccess && quoteInput && items.length);
+  const quoteKey = ["checkout-quote", memberID, items.map((item) => [item.id, item.quantity, item.current_price]), quoteInput];
+  const baseQuote = useQuery({
+    queryKey: quoteKey,
+    queryFn: () => api.quoteOrder(effectiveToken, { ...quoteInput!, used_point: 0 }),
+    enabled: quoteEnabled,
+    retry: false,
+  });
+  const productTotal = baseQuote.data?.product_total ?? snapshotTotal;
   const availablePoint = profile.data?.point_balance ?? 0;
   const eligibleSelectedCoupon = selectedCoupon
     && productTotal >= selectedCoupon.coupon.min_order_amount
@@ -160,27 +179,18 @@ export function CheckoutPage() {
   const pointLimit = maxApplicablePoints(productTotal, selectedCouponDiscount, availablePoint);
   const appliedPoint = Math.min(normalizeRequestedPoints(usedPoint), pointLimit);
   const expectedAmount = productTotal - selectedCouponDiscount - appliedPoint;
-  const quote = useQuery({
-    queryKey: ["checkout-quote", memberID,
-      items.map((item) => `${item.id}:${item.quantity}:${item.price_at_added}`).join(","),
-      eligibleSelectedCoupon?.id, appliedPoint, selectedAddress?.id,
-      selectedAddress?.receiver, selectedAddress?.phone, selectedAddress?.zip_code,
-      selectedAddress?.line1, selectedAddress?.line2],
+  const hasBenefits = Boolean(eligibleSelectedCoupon || appliedPoint);
+  const benefitsQuote = useQuery({
+    queryKey: [...quoteKey, eligibleSelectedCoupon?.id, appliedPoint],
     queryFn: () => api.quoteOrder(effectiveToken, {
-      cart_item_ids: items.map((item) => item.id),
+      ...quoteInput!,
       used_coupon_id: eligibleSelectedCoupon?.id,
       used_point: appliedPoint,
-      shipping_address: {
-        receiver: selectedAddress!.receiver,
-        phone: selectedAddress!.phone,
-        zip_code: selectedAddress!.zip_code,
-        line1: selectedAddress!.line1,
-        line2: selectedAddress!.line2,
-      },
     }),
-    enabled: Boolean(effectiveToken && !createdOrderCode && cart.isSuccess && addresses.isSuccess && selectedAddress && items.length),
+    enabled: quoteEnabled && baseQuote.isSuccess && hasBenefits,
     retry: false,
   });
+  const quote = hasBenefits && baseQuote.isSuccess ? benefitsQuote : baseQuote;
   const quoteLineTotals = new Map(quote.data?.line_items.map((line) => [line.cart_item_id, line.line_total]));
   const confirmedShippingFee = confirmedOrder?.market_orders?.reduce((sum, marketOrder) => sum + marketOrder.shipping_fee, 0);
   const serverAmount = confirmedOrder
@@ -399,6 +409,9 @@ export function CheckoutPage() {
       || !selectedAddress
       || !Number.isSafeInteger(expectedAmount)
       || !quote.data
+      || baseQuote.isError
+      || quote.isError
+      || baseQuote.isFetching
       || quote.isFetching
       || pendingAttemptBlocked
     ))
@@ -497,7 +510,7 @@ export function CheckoutPage() {
 
           <Surface padding="sm">
             <h2 className="font-bold">주문 상품</h2>
-            {!createdOrderCode && quote.data && quote.data.product_total !== productTotal ? <Notice className="mt-3" tone="warning">상품 가격이 변경되어 현재 판매가를 반영했습니다.</Notice> : null}
+            {!createdOrderCode && baseQuote.data && productTotal !== snapshotTotal ? <Notice className="mt-3" tone="warning">상품 가격이 변경되어 현재 판매가를 반영했습니다.</Notice> : null}
             {isRestoredOrder ? (
               <Notice className="mt-3" tone="warning" title="복구한 주문은 현재 장바구니와 별개입니다">아래에는 기존 주문 상품을 표시합니다. 현재 장바구니 변경사항은 이 결제에 포함되지 않습니다.</Notice>
             ) : null}
@@ -527,7 +540,7 @@ export function CheckoutPage() {
               <Select
                 id="checkout-coupon"
                 value={eligibleSelectedCoupon?.id ?? ""}
-                disabled={Boolean(createdOrderCode)}
+                disabled={Boolean(createdOrderCode) || !baseQuote.isSuccess}
                 onChange={(event) => {
                   const id = Number(event.target.value);
                   setCouponSelection(id ? { id, cartSnapshot: cart.data } : undefined);
@@ -545,7 +558,7 @@ export function CheckoutPage() {
               </Select>
             </Field>
             <Field className="mt-4" label="포인트 사용" htmlFor="checkout-point" hint={`사용 ${appliedPoint.toLocaleString()}P · 최대 사용 ${pointLimit.toLocaleString()}P · 보유 ${availablePoint.toLocaleString()}P`}>
-              <Input id="checkout-point" type="number" min={0} max={pointLimit} step={1} disabled={Boolean(createdOrderCode)} value={usedPoint} onChange={(event) => setUsedPoint(normalizeRequestedPoints(Number(event.target.value)))} />
+              <Input id="checkout-point" type="number" min={0} max={pointLimit} step={1} disabled={Boolean(createdOrderCode) || !baseQuote.isSuccess} value={usedPoint} onChange={(event) => setUsedPoint(normalizeRequestedPoints(Number(event.target.value)))} />
             </Field>
           </Surface>
           {paymentRequest ? (

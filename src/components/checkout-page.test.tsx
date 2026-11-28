@@ -111,6 +111,32 @@ it("shows current server prices when cart prices have changed", async () => {
   expect(screen.getAllByText("35,000원").length).toBeGreaterThan(0);
 });
 
+it("allows a coupon when current prices reach its minimum after the cart snapshot", async () => {
+  vi.mocked(api.listCoupons).mockResolvedValue([{
+    id: 7, coupon_id: 8, expires_at: "2099-01-01T00:00:00Z", status: "AVAILABLE",
+    coupon: {
+      id: 8, code: "CURRENT", name: "현재가 기준 쿠폰", status: "ACTIVE",
+      discount_type: "AMOUNT", discount_value: 5000, discount_amount: 5000,
+      max_discount: 0, min_order_amount: 35_000,
+    },
+  }]);
+  vi.mocked(api.quoteOrder).mockImplementation(async (_, input) => {
+    const discount = input.used_coupon_id === 7 ? 5000 : 0;
+    return { product_total: 35_000, discount_total: discount, used_point: 0, shipping_fee: 0, payment_amount: 35_000 - discount, line_items: [] };
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><CheckoutPage /></QueryClientProvider>);
+
+  const coupon = await screen.findByRole("option", { name: "현재가 기준 쿠폰" });
+  expect(coupon).toBeEnabled();
+  fireEvent.change(screen.getByLabelText("보유 쿠폰"), { target: { value: "7" } });
+  await waitFor(() => expect(api.quoteOrder).toHaveBeenCalledWith("token", expect.objectContaining({ used_coupon_id: 7 })));
+  const submit = screen.getAllByRole("button", { name: "결제 진행하기" })[0];
+  await waitFor(() => expect(submit).toBeEnabled());
+  fireEvent.click(submit);
+  await waitFor(() => expect(api.placeOrder).toHaveBeenCalledWith("token", expect.objectContaining({ used_coupon_id: 7 })));
+});
+
 function pendingOrderWithAddress() {
   return {
     id: 1, order_code: "ORDER-1", ordered_at: undefined, total_order_price: 30_000, total_discount_price: 0, used_point: 0,
