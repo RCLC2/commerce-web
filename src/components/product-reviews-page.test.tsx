@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
+import { queryKeys } from "@/lib/query-keys";
 import type { Product, Review, ReviewSummary } from "@/lib/types";
 import { ProductReviewsPage } from "./product-reviews-page";
 
@@ -85,4 +86,35 @@ it("filters reviews by the selected rating and restores the full list", async ()
   expect(screen.queryByText("보통이에요")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "전체 리뷰 보기" }));
   expect(screen.getByText("보통이에요")).toBeVisible();
+});
+
+it("scrolls to the linked review after the reviews load", async () => {
+  const scrollIntoView = vi.fn();
+  const original = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: scrollIntoView });
+  window.history.replaceState(null, "", "#review-22");
+  try {
+    const product: Product = {
+      id: 1, market_id: 2, category_id: 3, name: "린넨 셔츠", description: "",
+      base_price: 39_000, discount_price: 0, shipping_type: "NORMAL", popularity_score: 0, status: "SELLING",
+    };
+    const olderReview = { id: 11, product_id: 1, rating: 4, content: "첫 번째 리뷰" };
+    vi.spyOn(api, "getProduct").mockResolvedValue(product);
+    vi.spyOn(api, "getProductReviews").mockResolvedValue([
+      olderReview,
+      { id: 22, product_id: 1, rating: 5, content: "링크된 리뷰" },
+    ]);
+    vi.spyOn(api, "getProductReviewSummary").mockResolvedValue({ product_id: 1, review_count: 2, average_rating: 4.5 });
+    const client = new QueryClient();
+    client.setQueryData(queryKeys.productReviews(1), [olderReview]);
+    render(<QueryClientProvider client={client}><ProductReviewsPage productId={1} initialProduct={product} /></QueryClientProvider>);
+
+    const target = (await screen.findByText("링크된 리뷰")).closest("article");
+    expect(target).toHaveAttribute("id", "review-22");
+    await waitFor(() => expect(scrollIntoView.mock.contexts).toEqual([target]));
+  } finally {
+    window.history.replaceState(null, "", window.location.pathname);
+    if (original) Object.defineProperty(Element.prototype, "scrollIntoView", original);
+    else Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  }
 });
