@@ -52,6 +52,8 @@ export const plpTagChipSchema = z.object({
   tone: z.enum(["shipping", "delivery", "exclusive", "new", "default"]),
 });
 
+const productTagChipsSchema = z.array(plpTagChipSchema).nullable().transform((chips) => chips ?? []);
+
 export const bestCouponQuoteSchema = z.object({
   coupon_id: identifierSchema,
   user_coupon_id: identifierSchema.optional(),
@@ -89,13 +91,13 @@ export const productSchema = z.object({
   market_name: z.string().optional(),
   market_profile_image_url: z.string().optional(),
   tags: z.array(z.string()).optional(),
-  tag_chips: z.array(plpTagChipSchema).optional(),
+  tag_chips: productTagChipsSchema.optional(),
   in_stock: z.boolean().optional(),
 });
 
 export const plpProductSchema = productSchema.extend({
   market: plpMarketSummarySchema,
-  tag_chips: z.array(plpTagChipSchema),
+  tag_chips: productTagChipsSchema,
 });
 
 export const marketSchema = z.object({
@@ -346,7 +348,7 @@ export const recommendationSchema = z.looseObject({
   reason_code: z.string().min(1),
   reason_text: z.string().optional(),
   algorithm: z.string().min(1),
-  source: z.enum(["BATCH", "FALLBACK"]),
+  source: z.enum(["BATCH", "EVENT", "FALLBACK"]),
   generated_at: dateStringSchema,
   expires_at: dateStringSchema.optional(),
   product: productSchema,

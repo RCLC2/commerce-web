@@ -19,17 +19,19 @@ const product = {
 };
 
 describe("customer discovery contracts", () => {
-  it("loads hydrated member recommendations with an explicit limit", async () => {
+  it.each([
+    { source: "EVENT", reason_code: "TWO_TOWER", algorithm: "two_tower_v1", result_kind: "PERSONALIZED" },
+    { source: "BATCH", reason_code: "PREFERRED_MARKET", algorithm: "hybrid_v1" },
+    { source: "FALLBACK", reason_code: "POPULAR_FALLBACK", algorithm: "two_tower_v1", result_kind: "FALLBACK" },
+  ])("loads hydrated $source member recommendations with an explicit limit", async (recommendation) => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify([{
       member_id: 7,
       product_id: 31,
       score: 0.91,
       rank: 1,
-      reason_code: "PREFERRED_MARKET",
-      algorithm: "hybrid_v1",
-      source: "BATCH",
+      ...recommendation,
       generated_at: "2026-09-05T03:00:00Z",
-      product,
+      product: { ...product, tag_chips: null },
     }]), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -37,7 +39,7 @@ describe("customer discovery contracts", () => {
 
     expect(fetchMock.mock.calls[0][0]).toContain("/api/v1/me/recommendations?limit=12&offset=24");
     expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("Authorization")).toBe("Bearer token");
-    expect(recommendations[0]).toMatchObject({ source: "BATCH", product: { id: 31 } });
+    expect(recommendations[0]).toMatchObject({ ...recommendation, product: { id: 31, tag_chips: [] } });
   });
 
   it("passes an opaque market-feed cursor without interpreting it", async () => {
