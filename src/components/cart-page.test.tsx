@@ -54,7 +54,7 @@ describe("cart editing", () => {
 
     expect(await screen.findByText(/현재 주문 가능한 수량은 3개입니다/)).toBeVisible();
     expect(screen.getByRole("button", { name: "선택 상품 주문하기" })).toBeDisabled();
-    expect(screen.getByText("상품 금액 합계")).toBeVisible();
+    expect(screen.getByText("상품 금액 합계 (쿠폰 적용 전)")).toBeVisible();
     expect(screen.queryByText("배송비")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "옵션·수량 변경" }));
     const sheet = screen.getByRole("dialog", { name: "옵션·수량 변경" });
@@ -118,22 +118,23 @@ describe("cart editing", () => {
     expect(screen.getAllByText("24,000원").length).toBeGreaterThan(0);
   });
 
-  it("shows the current total and how much the price changed since adding", async () => {
+  it("compares coupon snapshots while keeping the checkout subtotal at selling prices", async () => {
     rows = [{
       ...rows[0],
       quantity: 2,
       price_at_added: 10_000,
+      coupon_price_at_added: 8_000,
       current_price: 12_500,
-      price_change_amount: 2_500,
-      price_change_rate: 25,
+      current_coupon_price: 9_000,
     }];
     mountCart();
 
-    expect(await screen.findByText("담은 뒤 5,000원 올랐어요")).toBeVisible();
-    expect(screen.getByText("20,000원")).toHaveClass("line-through");
-    expect(screen.getAllByText("25,000원").length).toBeGreaterThan(0);
+    expect(await screen.findByText("담은 뒤 2,000원 올랐어요")).toBeVisible();
+    expect(screen.getByText("16,000원")).toHaveClass("line-through");
+    expect(screen.getByText("18,000원")).toBeVisible();
+    expect(screen.getByText("25,000원")).toBeVisible();
     expect(screen.getByText("담을 때보다")).toBeVisible();
-    expect(screen.getByText("+5,000원")).toHaveClass("text-status-negative");
+    expect(screen.getByText("+2,000원")).toHaveClass("text-status-negative");
   });
 
   it("caps quantity only when the new option has insufficient stock and explains the change", async () => {
