@@ -76,7 +76,15 @@ describe("cart editing", () => {
     expect(api.getProduct).not.toHaveBeenCalled();
   });
 
-  it("updates grouped quantities atomically and uses the persisted ID for checkout", async () => {
+  it("reloads each retained price snapshot and checks out the persisted rows after a quantity edit", async () => {
+    rows = [
+      { ...rows[0], current_price: 15_000 },
+      { ...rows[1], price_at_added: 12_000, current_price: 15_000 },
+    ];
+    vi.mocked(api.updateCartItems).mockImplementationOnce(async () => {
+      rows = [rows[0], { ...rows[1], quantity: 2 }];
+      return rows[0];
+    });
     mountCart();
     const edit = await screen.findByRole("button", { name: "옵션·수량 변경" });
     await waitFor(() => expect(edit).toBeEnabled());
@@ -88,10 +96,11 @@ describe("cart editing", () => {
     expect(api.updateCartItems).toHaveBeenCalledWith("token", { cart_item_ids: [1,2], option_id: 10, quantity: 3 });
     expect(screen.getByText("선택 수량")).toBeInTheDocument();
     expect(screen.getByText("3개")).toBeInTheDocument();
+    expect(screen.getByText("담은 뒤 11,000원 올랐어요")).toBeInTheDocument();
     const checkout = screen.getByRole("button", { name: "선택 상품 주문하기" });
     await waitFor(() => expect(checkout).toBeEnabled());
     fireEvent.click(checkout);
-    expect(push).toHaveBeenCalledWith("/checkout?cartItemIDs=1");
+    expect(push).toHaveBeenCalledWith("/checkout?cartItemIDs=1%2C2");
   });
 
   it("changes options, excludes sold-out options, and refreshes the server price", async () => {

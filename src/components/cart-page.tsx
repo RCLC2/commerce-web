@@ -94,7 +94,14 @@ export function CartPage() {
 
   const updateCart = useMutation({
     mutationFn: ({ group, optionID, quantity }: { group: CartDisplayGroup; optionID: number; quantity: number }) => api.updateCartItems(effectiveToken, { cart_item_ids: group.cartItemIDs, option_id: optionID, quantity }),
-    onSuccess: (updated, { group }) => {
+    onSuccess: async (updated, { group, optionID }) => {
+      if (optionID === group.option_id) {
+        // A quantity edit can retain multiple rows with different snapshots.
+        await queryClient.invalidateQueries({ queryKey: queryKeys.cart(memberID) });
+        setEditingKey(null);
+        setSaved(true);
+        return;
+      }
       const current = queryClient.getQueryData<CartItem[]>(queryKeys.cart(memberID)) ?? [];
       const next = current.filter((item) => !group.cartItemIDs.includes(item.id)).concat(updated);
       queryClient.setQueryData(queryKeys.cart(memberID), next);
