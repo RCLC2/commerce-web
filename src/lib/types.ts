@@ -114,16 +114,15 @@ export type PLPTagChip = {
   tone: ProductBadgeTone;
 };
 
-export type BestCouponQuote = {
+export type ProductCouponOffer = {
   coupon_id: number;
-  user_coupon_id?: number;
-  code?: string;
-  name?: string;
-  source: "ISSUABLE" | "OWNED";
+  code: string;
+  name: string;
+  target_type: "PRODUCT" | "PROMOTION";
+  event_id?: number;
   discount_amount: number;
   discounted_amount: number;
-  issue_required: boolean;
-  expires_at?: string;
+  requires_claim: boolean;
 };
 
 export type Product = {
@@ -137,7 +136,7 @@ export type Product = {
   description_source?: string;
   base_price: number;
   discount_price: number;
-  best_coupon_quote?: BestCouponQuote;
+  coupon_offer?: ProductCouponOffer;
   coupon_lowest_price?: number;
   shipping_type: "NORMAL" | "FREE" | string;
   delivery_type?: string;
@@ -417,9 +416,9 @@ export type CartItem = {
   option_id: number;
   quantity: number;
   price_at_added: number;
-  coupon_price_at_added?: number;
   current_price?: number;
-  current_coupon_price?: number;
+  price_change_amount?: number;
+  price_change_rate?: number;
   product?: Product;
 };
 

@@ -23,12 +23,11 @@ export function groupCartItemsForDisplay<T extends CartItem>(
   const groups = new Map<string, CartDisplayGroup<T>>();
   for (const item of items) {
     const key = cartDisplayGroupKey(item);
-    const currentPriceAvailable = item.current_coupon_price !== undefined || item.current_price !== undefined;
-    const effectivePrice = item.current_coupon_price ?? item.current_price ?? item.coupon_price_at_added ?? item.price_at_added;
-    const priceAtAdded = item.coupon_price_at_added ?? item.price_at_added;
-    const priceAtAddedTotal = priceAtAdded * item.quantity;
+    const currentPriceAvailable = item.current_price !== undefined;
+    const effectivePrice = item.current_price ?? item.price_at_added;
+    const priceAtAddedTotal = item.price_at_added * item.quantity;
     const priceChangeAmount = currentPriceAvailable
-      ? (effectivePrice - priceAtAdded) * item.quantity
+      ? (effectivePrice - item.price_at_added) * item.quantity
       : 0;
     const existing = groups.get(key);
     if (existing) {

@@ -3,11 +3,11 @@ name: cart-price-change-preview
 on:
   pull_request:
     paths:
-      - "src/components/cart-page.tsx"
-      - "src/lib/api/schema.ts"
-      - "src/lib/api/normalizers.ts"
-      - "src/lib/api/types.ts"
-      - "src/lib/cart-display.ts"
+      - "src/components/cart-page*"
+      - "src/lib/api/contracts/**"
+      - "src/lib/api/normalizers/**"
+      - "src/lib/types.ts"
+      - "src/lib/cart-display*"
       - "tests/visual/cart-price-change-screenshot.spec.ts"
       - ".github/workflows/cart-price-change-preview.yaml"
   workflow_dispatch:
@@ -31,6 +31,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Run unit tests
+        run: npm test -- --run
 
       - name: Install Chromium
         run: npx playwright install --with-deps chromium

@@ -52,16 +52,15 @@ export const plpTagChipSchema = z.object({
   tone: z.enum(["shipping", "delivery", "exclusive", "new", "default"]),
 });
 
-export const bestCouponQuoteSchema = z.object({
+export const productCouponOfferSchema = z.object({
   coupon_id: identifierSchema,
-  user_coupon_id: identifierSchema.optional(),
-  code: z.string(),
-  name: z.string(),
-  source: z.enum(["ISSUABLE", "OWNED"]),
+  code: z.string().min(1),
+  name: z.string().min(1),
+  target_type: z.enum(["PRODUCT", "PROMOTION"]),
+  event_id: identifierSchema.optional(),
   discount_amount: nonNegativeIntSchema,
   discounted_amount: nonNegativeIntSchema,
-  issue_required: z.boolean(),
-  expires_at: z.string().optional(),
+  requires_claim: z.boolean(),
 });
 
 export const productSchema = z.object({
@@ -73,7 +72,7 @@ export const productSchema = z.object({
   summary_description: z.string().optional(),
   base_price: nonNegativeIntSchema,
   discount_price: nonNegativeIntSchema.default(0),
-  best_coupon_quote: bestCouponQuoteSchema.optional(),
+  coupon_offer: productCouponOfferSchema.optional(),
   coupon_lowest_price: nonNegativeIntSchema.default(0),
   shipping_type: z.string().default("NORMAL"),
   delivery_type: z.string().optional(),
