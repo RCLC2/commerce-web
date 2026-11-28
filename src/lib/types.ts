@@ -739,7 +739,7 @@ export type Recommendation = {
   reason_code: string;
   reason_text?: string;
   algorithm: string;
-  source: "BATCH" | "FALLBACK";
+  source: "BATCH" | "EVENT" | "FALLBACK";
   generated_at: string;
   expires_at?: string;
 };
