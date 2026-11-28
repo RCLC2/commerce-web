@@ -13,6 +13,22 @@ describe("catalogApi backend contracts", () => {
     await expect(catalogApi.getProduct(1)).resolves.toMatchObject({ delivery: { expected_arrival_date: "2026-09-29" } });
   });
 
+  it("loads popular products when the Elasticsearch display returns null badge chips", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify([{
+      id: 1,
+      market_id: 2,
+      category_id: 3,
+      name: "상품",
+      description: "",
+      base_price: 10_000,
+      status: "SELLING",
+      market: { id: 2, name: "마켓" },
+      tag_chips: null,
+    }]), { status: 200 })));
+
+    await expect(catalogApi.listPopularProducts()).resolves.toMatchObject([{ id: 1, tag_chips: [] }]);
+  });
+
   it("rejects product badge tones outside the public five-tone contract", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify([{
       id: 1,
