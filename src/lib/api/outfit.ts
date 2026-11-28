@@ -27,19 +27,29 @@ const outfitLookSchema = z.object({
   }
 });
 
+const weatherProfileSchema = z.enum(["HOT", "WARM", "MILD", "COOL", "COLD", "RAIN", "SNOW"]);
+
 const todayOutfitSchema = z.object({
-  weather_profile: z.enum(["HOT", "WARM", "MILD", "COOL", "COLD", "RAIN", "SNOW"]),
+  weather_profile: weatherProfileSchema,
   generated_at: dateStringSchema,
+  refresh_needed: z.boolean().default(false),
   refresh_pending: z.boolean().default(false),
   looks: z.array(outfitLookSchema).min(1).max(10),
 });
 
+const refreshReceiptSchema = z.object({
+  weather_profile: weatherProfileSchema,
+  refresh_pending: z.boolean(),
+});
+
 export const outfitApi = {
   getTodayOutfit: async (weather: TodayOutfitWeather): Promise<TodayOutfitResponse> => {
-    const path = todayOutfitPath(weather);
+    const path = outfitPath("today", weather);
     const response = await requestParsed(todayOutfitSchema, path);
     return normalizeTodayOutfit(response);
   },
+  requestTodayOutfitRefresh: (weather: TodayOutfitWeather) =>
+    requestParsed(refreshReceiptSchema, outfitPath("refresh", weather), { method: "POST" }),
 };
 
 export function parseTodayOutfitResponse(input: unknown): TodayOutfitResponse {
@@ -59,12 +69,12 @@ function normalizeTodayOutfit(response: z.infer<typeof todayOutfitSchema>): Toda
   };
 }
 
-function todayOutfitPath(weather: TodayOutfitWeather): string {
+function outfitPath(action: "today" | "refresh", weather: TodayOutfitWeather): string {
   const search = new URLSearchParams({
     temperature: String(weather.temperature),
     apparent_temperature: String(weather.apparentTemperature),
     weather_code: String(weather.weatherCode),
     precipitation_probability: String(weather.precipitationProbability),
   });
-  return `/api/v1/outfits/today?${search.toString()}`;
+  return `/api/v1/outfits/${action}?${search.toString()}`;
 }

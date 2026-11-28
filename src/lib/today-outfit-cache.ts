@@ -54,7 +54,7 @@ export function writeTodayOutfitCache(
   now = new Date(),
 ): void {
   const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
-  const expiresAt = response.refresh_pending
+  const expiresAt = response.refresh_needed || response.refresh_pending
     ? Math.min(nextMidnight, now.getTime() + PENDING_CACHE_MILLISECONDS)
     : nextMidnight;
   const record: CacheRecord = {

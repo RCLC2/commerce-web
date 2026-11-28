@@ -14,6 +14,7 @@ function response(refreshPending = false): TodayOutfitResponse {
   return {
     weather_profile: "MILD",
     generated_at: "2026-09-15T01:00:00Z",
+    refresh_needed: false,
     refresh_pending: refreshPending,
     looks: Array.from({ length: 5 }, (_, index) => createOutfitLook(index + 1)),
   };
@@ -30,9 +31,9 @@ describe("today outfit daily cache", () => {
     expect(readTodayOutfitCache(localStorage, weather, new Date(2026, 8, 16, 0, 0))).toBeUndefined();
   });
 
-  it("expires a pending fallback after at most five minutes", () => {
+  it.each([response(true), { ...response(), refresh_needed: true }])("expires a fallback after at most five minutes", (fallback) => {
     const writtenAt = new Date(2026, 8, 15, 10, 0);
-    writeTodayOutfitCache(localStorage, weather, response(true), writtenAt);
+    writeTodayOutfitCache(localStorage, weather, fallback, writtenAt);
 
     expect(readTodayOutfitCache(localStorage, weather, new Date(2026, 8, 15, 10, 4, 59))).toBeDefined();
     expect(readTodayOutfitCache(localStorage, weather, new Date(2026, 8, 15, 10, 5))).toBeUndefined();
