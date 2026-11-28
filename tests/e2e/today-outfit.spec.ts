@@ -132,4 +132,59 @@ test.describe("today outfit", () => {
       await expect(navigation.getByRole("link", { name: label, exact: true })).toBeVisible();
     }
   });
+
+  for (const initialPool of ["fallback", "empty"] as const) {
+    test(`requests one refresh for the ${initialPool} pool and can load the published pool`, async ({ page }) => {
+      let requestedRefreshes = 0;
+      let published = false;
+      await page.route("**/api/v1/outfits/refresh?**", async (route) => {
+        requestedRefreshes++;
+        await route.fulfill({ status: 202, json: { weather_profile: "WARM", refresh_pending: true } });
+      });
+      await page.route("**/api/v1/outfits/today?**", (route) => {
+        if (published) return route.fulfill({ status: 200, json: outfitFixture });
+        if (initialPool === "fallback") {
+          return route.fulfill({ status: 200, json: { ...outfitFixture, refresh_needed: true, looks: outfitFixture.looks.slice(0, 1) } });
+        }
+        return route.fulfill({
+          status: 503,
+          json: {
+            success: false,
+            error: { code: "OUTFIT_UNAVAILABLE", message: "현재 판매 가능한 오늘의 코디가 없습니다", request_id: "outfit-test" },
+          },
+        });
+      });
+
+      const refresh = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/v1/outfits/refresh");
+      await page.goto("/today-outfit");
+      const command = await refresh;
+      expect(command.method()).toBe("POST");
+      expect(Object.fromEntries(new URL(command.url()).searchParams)).toEqual({
+        temperature: "27.4",
+        apparent_temperature: "29.1",
+        weather_code: "1",
+        precipitation_probability: "10",
+      });
+
+      if (initialPool === "fallback") {
+        await expect(page.getByRole("region", { name: "오늘의 코디 1개" })).toBeVisible();
+        // Focusing the page re-runs the stale read while the refresh is pending.
+        const refetch = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/v1/outfits/today");
+        await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+        await refetch;
+        published = true;
+        await expect.poll(async () => {
+          await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+          return page.getByRole("region", { name: "오늘의 코디 5개" }).isVisible();
+        }).toBe(true);
+      } else {
+        await page.getByRole("button", { name: "코디 다시 불러오기" }).click();
+        await expect(page.getByRole("button", { name: "코디 다시 불러오기" })).toBeVisible();
+        published = true;
+        await page.getByRole("button", { name: "코디 다시 불러오기" }).click();
+      }
+      await expect(page.getByRole("region", { name: "오늘의 코디 5개" })).toBeVisible();
+      expect(requestedRefreshes).toBe(1);
+    });
+  }
 });

@@ -4,39 +4,51 @@ import { PageHeading } from "./ui/page-heading";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Shirt } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiErrorState } from "@/components/api-error-state";
 import { EquipmentSlider } from "@/components/today-outfit/equipment-slider";
 import { OutfitProductList } from "@/components/today-outfit/outfit-product-list";
 import { WeatherPanel, type WeatherLocationMode } from "@/components/today-outfit/weather-panel";
 import { api } from "@/lib/api";
-import { shouldRetryApiError } from "@/lib/api-client";
+import { ApiError, shouldRetryApiError } from "@/lib/api-client";
 import { readTodayOutfitCache, todayOutfitWeatherKey, writeTodayOutfitCache } from "@/lib/today-outfit-cache";
 import { outfitProductAnchorID, type TodayOutfitWeather } from "@/lib/today-outfit";
 import { createFallbackWeatherForecast, normalizeCoordinates, parseWeatherForecast } from "@/lib/weather";
 import { PageLayout } from "./page-layout";
 
 const SEOUL_COORDINATES = { latitude: 37.57, longitude: 126.98 };
+const LOCATION_TIMEOUT = 5_000;
 
 export function TodayOutfitPage() {
   const [coordinates, setCoordinates] = useState(SEOUL_COORDINATES);
   const [locationMode, setLocationMode] = useState<WeatherLocationMode>("seoul");
+  const [locationReady, setLocationReady] = useState(false);
   const [activeLookID, setActiveLookID] = useState<number | null>(null);
   const [selection, setSelection] = useState<{ lookID: number; productID: number } | null>(null);
   const queryClient = useQueryClient();
+  const refreshRequested = useRef(false);
   const fallbackForecast = useMemo(() => createFallbackWeatherForecast(), []);
 
   useEffect(() => {
+    function finishLocationLookup() {
+      window.clearTimeout(fallbackTimer);
+      setLocationReady(true);
+    }
+
+    const fallbackTimer = window.setTimeout(finishLocationLookup, navigator.geolocation ? LOCATION_TIMEOUT : 0);
     navigator.geolocation?.getCurrentPosition(
       (position) => {
         const nextCoordinates = normalizeCoordinates(position.coords.latitude, position.coords.longitude);
-        if (!nextCoordinates) return;
-        setCoordinates(nextCoordinates);
-        setLocationMode("current");
+        if (nextCoordinates) {
+          setCoordinates(nextCoordinates);
+          setLocationMode("current");
+        }
+        finishLocationLookup();
       },
-      () => undefined,
-      { enableHighAccuracy: false, timeout: 5_000, maximumAge: 15 * 60 * 1000 },
+      finishLocationLookup,
+      { enableHighAccuracy: false, timeout: LOCATION_TIMEOUT, maximumAge: 15 * 60 * 1000 },
     );
+    return () => window.clearTimeout(fallbackTimer);
   }, []);
 
   const weatherQuery = useQuery({
@@ -85,6 +97,20 @@ export function TodayOutfitPage() {
     staleTime: 0,
     retry: shouldRetryApiError,
   });
+
+  const { data: outfit, error: outfitError, isFetchedAfterMount, isFetching } = outfitQuery;
+  useEffect(() => {
+    if (!locationReady || !weatherReady || !isFetchedAfterMount || isFetching || refreshRequested.current) return;
+    const unavailable = outfitError instanceof ApiError
+      && outfitError.status === 503 && outfitError.code === "OUTFIT_UNAVAILABLE";
+    if (!unavailable && (outfitError || !outfit?.refresh_needed)) return;
+
+    refreshRequested.current = true;
+    void api.requestTodayOutfitRefresh(outfitWeather).catch(() => {
+      // The API client logs the failed command. Keep the current query result visible.
+    });
+  }, [isFetchedAfterMount, isFetching, locationReady, outfit, outfitError, outfitWeather, weatherReady]);
+
   const looks = outfitQuery.data?.looks ?? [];
   const requestedLookIndex = looks.findIndex((look) => look.id === activeLookID);
   const safeLookIndex = requestedLookIndex >= 0 ? requestedLookIndex : 0;

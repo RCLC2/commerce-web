@@ -21,6 +21,7 @@ export type OutfitLook = {
 export type TodayOutfitResponse = {
   weather_profile: OutfitWeatherProfile;
   generated_at: string;
+  refresh_needed: boolean;
   refresh_pending: boolean;
   looks: OutfitLook[];
 };

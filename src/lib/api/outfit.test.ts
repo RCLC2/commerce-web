@@ -18,6 +18,7 @@ describe("today outfit API contract", () => {
     ]);
     expect(new Set(response.looks[0].items.map((item) => item.product.id)).size).toBe(7);
     expect(response.looks[0].image_url).toBe("/api/v1/outfits/images/1");
+    expect(response.refresh_needed).toBe(false);
     expect(response.refresh_pending).toBe(false);
   });
 
@@ -25,6 +26,7 @@ describe("today outfit API contract", () => {
     const response = parseTodayOutfitResponse({
       weather_profile: "MILD",
       generated_at: "2026-09-05T02:30:00Z",
+      refresh_needed: true,
       refresh_pending: true,
       looks: Array.from({ length: 10 }, (_, index) => ({
         ...createOutfitLook(index + 1),
@@ -34,6 +36,7 @@ describe("today outfit API contract", () => {
     });
 
     expect(response.refresh_pending).toBe(true);
+    expect(response.refresh_needed).toBe(true);
     expect(response.looks).toHaveLength(5);
     expect(response.looks[0]).not.toHaveProperty("title");
     expect(response.looks[0]).not.toHaveProperty("reason");
@@ -69,6 +72,23 @@ describe("today outfit API contract", () => {
 
     expect(fetchMock.mock.calls[0][0]).toContain(
       "/api/v1/outfits/today?temperature=18.5&apparent_temperature=17.2&weather_code=61&precipitation_probability=80",
+    );
+  });
+
+  it("posts the same weather values and accepts a pending refresh receipt", async () => {
+    const receipt = { weather_profile: "RAIN", refresh_pending: true };
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(receipt), { status: 202 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(outfitApi.requestTodayOutfitRefresh({
+      temperature: 18.5,
+      apparentTemperature: 17.2,
+      weatherCode: 61,
+      precipitationProbability: 80,
+    })).resolves.toEqual(receipt);
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/api/v1/outfits/refresh?temperature=18.5&apparent_temperature=17.2&weather_code=61&precipitation_probability=80"),
+      expect.objectContaining({ method: "POST" }),
     );
   });
 });
