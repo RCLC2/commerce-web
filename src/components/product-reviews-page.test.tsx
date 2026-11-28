@@ -88,7 +88,7 @@ it("filters reviews by the selected rating and restores the full list", async ()
   expect(screen.getByText("보통이에요")).toBeVisible();
 });
 
-it("scrolls to the linked review after the reviews load", async () => {
+it("scrolls to and highlights the linked review after the reviews load", async () => {
   const scrollIntoView = vi.fn();
   const original = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
   Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: scrollIntoView });
@@ -111,6 +111,8 @@ it("scrolls to the linked review after the reviews load", async () => {
 
     const target = (await screen.findByText("링크된 리뷰")).closest("article");
     expect(target).toHaveAttribute("id", "review-22");
+    expect(target).toHaveClass("border-action-primary");
+    expect(screen.getByText("첫 번째 리뷰").closest("article")).toHaveClass("border-border-subtle");
     await waitFor(() => expect(scrollIntoView.mock.contexts).toEqual([target]));
   } finally {
     window.history.replaceState(null, "", window.location.pathname);

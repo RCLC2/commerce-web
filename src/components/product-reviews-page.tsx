@@ -1,13 +1,14 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowLeft, BadgeCheck, Camera, ChevronLeft, ChevronRight, MessageSquareText, Star } from "lucide-react";
 import Link from "next/link";
 import { api } from "@/lib/api";
 import { ApiErrorState } from "@/components/api-error-state";
 import { queryKeys } from "@/lib/query-keys";
 import type { Product, Review, ReviewImage, ReviewSummary } from "@/lib/types";
+import { cn } from "@/lib/utils";
 import { PageHeading } from "./ui/page-heading";
 import { PageLayout } from "./page-layout";
 import { SafeImage } from "./safe-image";
@@ -15,8 +16,19 @@ import { Button } from "./ui/button";
 import { EmptyState, InlineLoadingState } from "./ui/feedback";
 import { Dialog } from "./ui/overlay";
 
+function subscribeToReviewHash(onChange: () => void) {
+  window.addEventListener("hashchange", onChange);
+  return () => window.removeEventListener("hashchange", onChange);
+}
+
+function getLinkedReviewId() {
+  const hash = window.location.hash;
+  return /^#review-[1-9]\d*$/.test(hash) ? hash.slice(1) : null;
+}
+
 export function ProductReviewsPage({ productId, initialProduct }: { productId: number; initialProduct?: Product }) {
   const [selectedRating, setSelectedRating] = useState<number | null>(null);
+  const linkedReviewId = useSyncExternalStore(subscribeToReviewHash, getLinkedReviewId, () => null);
   const scrolledReview = useRef<string | null>(null);
   const productQuery = useQuery({
     queryKey: queryKeys.product(productId),
@@ -38,28 +50,19 @@ export function ProductReviewsPage({ productId, initialProduct }: { productId: n
   const summary = summaryQuery.data;
 
   useEffect(() => {
+    if (!linkedReviewId) {
+      scrolledReview.current = null;
+      return;
+    }
     if (!reviewsQuery.data) return;
 
-    function scrollToLinkedReview() {
-      const hash = window.location.hash;
-      if (!/^#review-[1-9]\d*$/.test(hash)) return;
-      const link = `${productId}${hash}`;
-      if (scrolledReview.current === link) return;
-      const review = document.getElementById(hash.slice(1));
-      if (!review) return;
-      review.scrollIntoView({ block: "start" });
-      scrolledReview.current = link;
-    }
-
-    function handleHashChange() {
-      scrolledReview.current = null;
-      scrollToLinkedReview();
-    }
-
-    scrollToLinkedReview();
-    window.addEventListener("hashchange", handleHashChange);
-    return () => window.removeEventListener("hashchange", handleHashChange);
-  }, [productId, reviewsQuery.data]);
+    const link = `${productId}#${linkedReviewId}`;
+    if (scrolledReview.current === link) return;
+    const review = document.getElementById(linkedReviewId);
+    if (!review) return;
+    review.scrollIntoView({ block: "start" });
+    scrolledReview.current = link;
+  }, [linkedReviewId, productId, reviewsQuery.data]);
 
   if (!Number.isInteger(productId) || productId <= 0) {
     return <PageLayout><ApiErrorState error={new Error("상품 정보를 찾을 수 없습니다.")} /></PageLayout>;
@@ -100,7 +103,7 @@ export function ProductReviewsPage({ productId, initialProduct }: { productId: n
         {reviewsQuery.error ? <ApiErrorState className="mt-6" error={reviewsQuery.error} onRetry={() => void reviewsQuery.refetch()} /> : null}
         {!reviewsQuery.isLoading && !reviewsQuery.error ? (
           <div className="mt-5 space-y-4">
-            {visibleReviews.length ? visibleReviews.map((review) => <ReviewCard key={review.id} review={review} />) : (
+            {visibleReviews.length ? visibleReviews.map((review) => <ReviewCard key={review.id} review={review} linked={linkedReviewId === `review-${review.id}`} />) : (
               <EmptyState
                 icon={<MessageSquareText className="size-7" />}
                 title={selectedRating === null ? "아직 등록된 리뷰가 없습니다" : `${selectedRating}점 리뷰가 없습니다`}
@@ -145,12 +148,12 @@ function ReviewSummaryCard({ summary, selectedRating, onRating }: { summary: Rev
   );
 }
 
-function ReviewCard({ review }: { review: Review }) {
+function ReviewCard({ review, linked }: { review: Review; linked: boolean }) {
   const reviewImages = review.images ?? [];
   const hasReviewImages = reviewImages.some((image) => reviewImageURL(image));
 
   return (
-    <article id={`review-${review.id}`} className="scroll-mt-24 rounded-surface border border-border-subtle bg-surface-raised p-5 shadow-card target:border-action-primary md:p-6">
+    <article id={`review-${review.id}`} className={cn("scroll-mt-24 rounded-surface border bg-surface-raised p-5 shadow-card md:p-6", linked ? "border-action-primary" : "border-border-subtle")}>
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-action-secondary text-xs font-bold text-action-primary">
