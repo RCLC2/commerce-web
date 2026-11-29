@@ -1,0 +1,31 @@
+name: Inquiry response UI
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/inquiry-response.yml'
+      - 'src/components/inquiry-operator-page.tsx'
+      - 'src/components/inquiry-response-context.tsx'
+      - 'src/lib/api/inquiries.ts'
+      - 'tests/e2e/com-23-screenshots.spec.ts'
+      - 'package-lock.json'
+      - 'playwright.config.ts'
+
+permissions:
+  contents: read
+
+jobs:
+  response-context:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test tests/e2e/com-23-screenshots.spec.ts -g 'inquiry response context refreshes' --reporter=list
