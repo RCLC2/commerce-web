@@ -9,6 +9,7 @@ import type { InquiryCategory, InquiryStatus, NaturalLanguageInquirySearchRespon
 import { categoryLabel, inquiryCategories, inquiryDate } from "@/lib/inquiries";
 import { adminLinks, AdminAuthRequired, useAdminToken } from "./admin-console";
 import { ConsoleHeader, ConsoleLayout, ConsoleSection } from "./console-layout";
+import { InquiryResponseContextPanel } from "./inquiry-response-context";
 import { InquiryStatusBadge } from "./inquiry-status-badge";
 import { SellerAuthRequiredV2, SellerConsoleLayoutV2, useSellerConsoleContext } from "./seller-shell";
 import { Button } from "./ui/button";
@@ -120,6 +121,7 @@ function OperatorInquiryContent({ role, token, marketID }: { role: "admin" | "se
             const member = message.sender_type === "MEMBER";
             return <article key={message.id} className={`flex ${member ? "justify-start" : "justify-end"}`}><div className={`max-w-[85%] rounded-control px-3 py-2 ${member ? "bg-surface-raised shadow-card" : message.sender_type === "SYSTEM" ? "bg-surface-subtle" : "bg-action-primary text-content-on-brand"}`}><p className={`text-[11px] font-bold ${member ? "text-action-primary" : "text-content-on-brand/75"}`}>{member ? "고객" : message.sender_type === "SYSTEM" ? "시스템" : "담당자"}</p><p className="mt-1 whitespace-pre-wrap text-sm leading-6">{message.body}</p><time className={`mt-1 block text-[10px] ${member ? "text-content-tertiary" : "text-content-on-brand/65"}`}>{inquiryDate(message.created_at)}</time></div></article>;
           })}</div>
+          {role === "admin" && item.response_context ? <InquiryResponseContextPanel context={item.response_context} /> : null}
           {item.status !== "CLOSED" ? <div className="mt-4"><Textarea value={reply} onChange={(event) => setReply(event.target.value)} placeholder="고객에게 전달할 답변을 입력하세요." maxLength={5000} />{send.error ? <p className="mt-2 text-sm font-bold text-status-negative">{apiErrorMessage(send.error)}</p> : null}<div className="mt-3 flex flex-wrap justify-end gap-2"><Button variant="secondary" disabled={item.status === "COMPLETED" || complete.isPending} onClick={() => complete.mutate()}><CheckCircle2 size={16} />처리 완료</Button><Button disabled={!reply.trim() || send.isPending} onClick={() => send.mutate()}><Send size={16} />답변 전송</Button></div></div> : <Notice className="mt-4">고객이 종료했거나 자동 종료된 문의입니다.</Notice>}
         </> : !detail.isLoading ? <EmptyState icon={<MessageSquareText className="size-7" />} title="문의가 선택되지 않았습니다" description="목록에서 처리할 문의를 선택하세요." /> : null}
       </ConsoleSection>

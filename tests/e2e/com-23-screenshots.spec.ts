@@ -1,4 +1,5 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
+import type { InquiryResponseContext } from "../../src/lib/api/inquiries";
 
 const capturedAt = "2026-11-16T03:20:00Z";
 const surveyDueAt = "2026-11-15T03:20:00Z";
@@ -129,6 +130,40 @@ test("COM-23 PR screenshots", async ({ page }) => {
   await shot(page, "21-pc-admin-keyword-fallback.png");
 });
 
+test("inquiry response context refreshes after a customer message", async ({ page }) => {
+  test.setTimeout(60_000);
+  let pending = true;
+  await installApiMocks(page, () => pending ? {
+    message_id: 31, status: "PENDING", sections: [],
+  } : {
+    message_id: 31, status: "READY", sections: [
+      { topic: "COUPON", status: "READY", rows: [
+        { label: "웰컴 20% 쿠폰", value: "미사용 · 최소 주문금액 30,000원" },
+      ] },
+      { topic: "ORDER", status: "MISSING", rows: [] },
+    ],
+  });
+  await installSession(page, "ADMIN");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/admin/inquiries");
+  await page.getByRole("button", { name: /쿠폰이 결제 화면에 보이지 않아요/ }).click();
+  const response = page.getByRole("region", { name: "대응에 필요한 정보" });
+  await expect(response.getByText("새 고객 메시지에서 확인할 정보를 찾고 있습니다.")).toBeVisible();
+  await response.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  await shot(page, "22-pc-inquiry-response-pending.png", false);
+  pending = false;
+  await expect(response.getByText("웰컴 20% 쿠폰")).toBeVisible();
+  await expect(response.getByText("문의에 연결된 주문이 없습니다.")).toBeVisible();
+  await expect(response.getByRole("heading", { name: "배송" })).toHaveCount(0);
+  await expect(response.getByRole("heading", { name: "고객 계정" })).toHaveCount(0);
+  await response.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  await shot(page, "23-pc-inquiry-response-ready.png", false);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await response.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  await shot(page, "24-mobile-inquiry-response-ready.png", false);
+});
+
 async function installSession(page: Page, role: "MEMBER" | "SELLER" | "ADMIN") {
   await page.addInitScript((nextRole) => {
     localStorage.setItem("commerce.accessToken", `${nextRole.toLowerCase()}-preview-token`);
@@ -169,7 +204,7 @@ function detail(id: number) {
   return { ...base, member_email: "minji@example.com", order_code: base.order_id ? "ORD-20261116-1001" : undefined, market_name: base.market_id ? "오브제 스튜디오" : undefined, messages };
 }
 
-async function installApiMocks(page: Page) {
+async function installApiMocks(page: Page, response?: () => InquiryResponseContext) {
   await page.route("**/api/v1/**", async (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname;
@@ -208,11 +243,17 @@ async function installApiMocks(page: Page) {
       });
     }
     if ((path === "/api/v1/seller/inquiries" || path === "/api/v1/admin/inquiries") && method === "GET") {
-      const items = path.includes("admin") && url.searchParams.get("q") ? [detail(403)] : listItems.map((item) => ({ ...item, member_email: "minji@example.com", order_code: item.order_id ? "ORD-20261116-1001" : undefined, market_name: item.market_id ? "오브제 스튜디오" : undefined }));
+      const items = path.includes("admin") && url.searchParams.get("q") ? [detail(403)] : listItems.map((item) => ({ ...item, status: response && item.id === 403 ? "IN_PROGRESS" : item.status, member_email: "minji@example.com", order_code: item.order_id ? "ORD-20261116-1001" : undefined, market_name: item.market_id ? "오브제 스튜디오" : undefined }));
       return json(route, { items, limit: 100, offset: 0, total: items.length });
     }
     const operatorMatch = path.match(/^\/api\/v1\/(seller|admin)\/inquiries\/(\d+)$/);
-    if (operatorMatch) return json(route, detail(Number(operatorMatch[2])));
+    if (operatorMatch) {
+      const item = detail(Number(operatorMatch[2]));
+      if (response && operatorMatch[1] === "admin" && operatorMatch[2] === "403") {
+        return json(route, { ...item, status: "IN_PROGRESS", messages: item.messages.filter((message) => message.sender_type === "MEMBER"), response_context: response() });
+      }
+      return json(route, item);
+    }
     return json(route, []);
   });
 }
