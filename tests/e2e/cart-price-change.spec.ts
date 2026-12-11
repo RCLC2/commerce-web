@@ -40,7 +40,6 @@ const products = {
       popularity_score: 92,
       status: "SELLING",
       market_name: "모먼트 스튜디오",
-      image_url: "https://images.unsplash.com/mock-jacket",
       in_stock: true,
       options: [
         {
@@ -72,7 +71,6 @@ const products = {
       popularity_score: 78,
       status: "SELLING",
       market_name: "데일리 아카이브",
-      image_url: "https://images.unsplash.com/mock-denim",
       in_stock: true,
       options: [
         {
@@ -92,11 +90,7 @@ const products = {
   },
 };
 
-const jacket = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320"><rect width="320" height="320" fill="#f3eee8"/><path d="M103 82l31-19h52l31 19 35 50-35 29v99H103v-99l-35-29z" fill="#e3d3c3" stroke="#8d7968" stroke-width="5"/><path d="M134 63l26 35 26-35M160 98v142M68 132l48 35M252 132l-48 35" fill="none" stroke="#8d7968" stroke-width="5"/></svg>`;
-const denim = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320"><rect width="320" height="320" fill="#e9eef4"/><path d="M101 57h118l-10 91 25 111h-58l-16-93-16 93H86l25-111 10-91z" fill="#617a9b" stroke="#304964" stroke-width="5"/><path d="M101 86h118M160 57v109" fill="none" stroke="#c9d5e3" stroke-width="4"/></svg>`;
-
-test("captures cart price increases and decreases for the pull request", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 1000 });
+test("cart shows price increases, decreases, and the net change", async ({ page }) => {
   await page.addInitScript(() => {
     window.localStorage.setItem("commerce.accessToken", "ci-member-token");
     window.localStorage.setItem("commerce.memberID", "7");
@@ -139,23 +133,10 @@ test("captures cart price increases and decreases for the pull request", async (
     await route.fulfill({ status: 404, json: { message: "not mocked" } });
   });
 
-  await page.route("**/_next/image?**", async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: "image/svg+xml",
-      body: route.request().url().includes("mock-denim") ? denim : jacket,
-    });
-  });
-
   await page.goto("/cart");
   await expect(page.getByRole("heading", { name: "장바구니", exact: true })).toBeVisible();
   await expect(page.getByText("담은 뒤 10,000원 올랐어요", { exact: true })).toBeVisible();
   await expect(page.getByText("담은 뒤 5,900원 내렸어요", { exact: true })).toBeVisible();
   await expect(page.getByText("담을 때보다", { exact: true })).toBeVisible();
   await expect(page.getByText("+4,100원", { exact: true })).toBeVisible();
-
-  await page.screenshot({
-    path: "output/pr-screenshots/cart-price-change.png",
-    fullPage: true,
-  });
 });
