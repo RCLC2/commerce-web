@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("PDP puts the market shelf above reviews, a flexible banner below reviews, and similar products at the bottom", async ({ page }) => {
+test("PDP uses the server order for shelves, reviews, banners and details", async ({ page }) => {
   const product = {
     id: 1,
     market_id: 7,
@@ -37,33 +37,28 @@ test("PDP puts the market shelf above reviews, a flexible banner below reviews, 
       await route.fulfill({ status: 200, json: [] });
       return;
     }
-    if (path.endsWith("/market-shelf")) {
-      await route.fulfill({ status: 200, json: { mode: "PLATFORM_RECOMMENDED", items: [shelfProduct(2, "마켓 추천 상품")] } });
-      return;
-    }
-    if (path.endsWith("/similar")) {
-      await route.fulfill({ status: 200, json: { items: [shelfProduct(3, "비슷한 상품")] } });
-      return;
-    }
-    if (path.endsWith("/review-banner")) {
-      await route.fulfill({
-        status: 200,
-        json: {
-          status: "FILLED",
-          card: {
+    if (path.endsWith("/screen")) {
+      await route.fulfill({ status: 200, json: {
+        detail: { product },
+        sections: [
+          { type: "overview" },
+          { type: "similar-products", products: [shelfProduct(3, "비슷한 상품")] },
+          { type: "reviews" },
+          { type: "review-banner", banner: {
             source: "PLATFORM",
             id: 15,
-            card_type: "SIGNUP_COUPON",
-            headline: "가입 축하 쿠폰이 도착했어요",
-            coupon_id: 3,
-            cta_label: "쿠폰 받기",
-            landing_url: "/mypage/coupons",
-          },
-        },
-      });
+            card_type: "EVENT",
+            headline: "홈 고객 이벤트",
+            image_url: "/images/fashion-placeholder.svg",
+            landing_url: "/events/2",
+          } },
+          { type: "details" },
+          { type: "market-shelf", shelf: { mode: "PLATFORM_RECOMMENDED", items: [shelfProduct(2, "마켓 추천 상품")] } },
+        ],
+      } });
       return;
     }
-    await route.fulfill({ status: 200, json: { product } });
+    await route.fulfill({ status: 404, body: "unexpected request" });
   });
 
   await page.goto("/products/1");
@@ -71,17 +66,17 @@ test("PDP puts the market shelf above reviews, a flexible banner below reviews, 
   const reviewTitle = page.getByRole("heading", { name: "상품 리뷰" });
   const similarTitle = page.getByRole("heading", { name: "비슷한 상품 추천" });
   const detailTitle = page.getByRole("heading", { name: "상품 상세 정보" });
-  const reviewBanner = page.getByLabel("리뷰 아래 추천 배너");
+  const reviewBanner = page.getByLabel("상품 상세 추천 배너");
 
   await expect(marketShelfTitle).toBeVisible();
   await expect(similarTitle).toBeVisible();
-  expect(await marketShelfTitle.evaluate((node) => node.getBoundingClientRect().top))
+  expect(await similarTitle.evaluate((node) => node.getBoundingClientRect().top))
     .toBeLessThan(await reviewTitle.evaluate((node) => node.getBoundingClientRect().top));
-  await expect(reviewBanner.getByText("가입 축하 쿠폰이 도착했어요")).toBeVisible();
+  await expect(reviewBanner.getByText("홈 고객 이벤트")).toBeVisible();
   expect(await reviewTitle.evaluate((node) => node.getBoundingClientRect().top))
     .toBeLessThan(await reviewBanner.evaluate((node) => node.getBoundingClientRect().top));
   expect(await reviewBanner.evaluate((node) => node.getBoundingClientRect().top))
     .toBeLessThan(await detailTitle.evaluate((node) => node.getBoundingClientRect().top));
-  expect(await similarTitle.evaluate((node) => node.getBoundingClientRect().top))
+  expect(await marketShelfTitle.evaluate((node) => node.getBoundingClientRect().top))
     .toBeGreaterThan(await detailTitle.evaluate((node) => node.getBoundingClientRect().top));
 });

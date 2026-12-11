@@ -16,13 +16,14 @@ describe("eventDetailApi backend contract", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
       id: 1, title: "상시 이벤트", subtitle: "", image_url: "", link_url: "", status: "ACTIVE",
       starts_at: null, ends_at: null, design_variant: "BENEFIT_FOCUS",
+      sections: ["hero", "future-event-section"],
       product_display: {
         enabled: false, mode: "PRODUCT_GRID", section_title: "", default_sort: "RECOMMENDED",
         sort_options: [], markets: [], categories: [],
       },
       rewards: [],
     }), { status: 200 })));
-    await expect(eventDetailApi.getEvent(1)).resolves.toMatchObject({ starts_at: null, ends_at: null });
+    await expect(eventDetailApi.getEvent(1)).resolves.toMatchObject({ starts_at: null, ends_at: null, sections: ["hero"] });
   });
 
   it("sends the selected reward row through the authenticated event endpoint", async () => {

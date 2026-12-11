@@ -6,7 +6,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { ArrowDownUp, ChevronLeft, ChevronRight, Gift, Package, Store, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { apiErrorMessage } from "@/lib/api-client";
 import { getEffectiveToken } from "@/lib/auth-token";
@@ -14,7 +14,7 @@ import {
   couponRewardIsOwned,
   eventRewardIsConfirmed,
 } from "@/lib/event-rewards";
-import type { EventProduct, EventReward, EventSort } from "@/lib/event-detail-types";
+import type { EventDetailSection, EventProduct, EventReward, EventSort } from "@/lib/event-detail-types";
 import { queryKeys } from "@/lib/query-keys";
 import { useSessionStore } from "@/lib/session-store";
 import { formatFollowerCount } from "@/lib/utils";
@@ -53,7 +53,7 @@ export function EventDetailPage({ eventId }: { eventId: number }) {
   const ownedCouponsQuery = useQuery({
     queryKey: queryKeys.coupons(memberID),
     queryFn: () => api.listCoupons(effectiveToken ?? ""),
-    enabled: Boolean(effectiveToken && memberID !== null),
+    enabled: Boolean(effectiveToken && memberID !== null && event?.sections.includes("benefits")),
   });
 
   const activeSort = sort ?? event?.product_display.default_sort ?? "RECOMMENDED";
@@ -61,7 +61,7 @@ export function EventDetailPage({ eventId }: { eventId: number }) {
   const productsQuery = useInfiniteQuery({
     queryKey: ["event-products", eventId, activeSort, marketID ?? 0, categoryID ?? 0],
     initialPageParam: 0,
-    enabled: Boolean(event?.product_display.enabled),
+    enabled: Boolean(event?.sections.includes("products")),
     queryFn: ({ pageParam }) => api.listEventProducts({
       eventID: eventId,
       limit: EVENT_PRODUCT_PAGE_SIZE,
@@ -163,98 +163,107 @@ export function EventDetailPage({ eventId }: { eventId: number }) {
       ? "from-stone-950/85 via-amber-950/30"
       : "from-black/75 via-black/20";
 
+  const renderSection = (section: EventDetailSection) => {
+    switch (section) {
+      case "hero":
+        return (
+          <section>
+            <div className="relative h-[320px] overflow-hidden rounded-md bg-surface-subtle md:h-[420px]">
+              <SafeImage src={event.image_url} alt={event.title} fill sizes="100vw" className="object-cover" priority />
+              <div className={`absolute inset-0 bg-gradient-to-t ${heroTone} to-transparent`} />
+              <div className="absolute inset-x-0 bottom-0 max-w-3xl p-6 text-content-inverse md:p-10">
+                <p className="text-sm font-bold">진행중 이벤트</p>
+                <h1 className="mt-3 text-4xl font-bold md:text-6xl">{event.title}</h1>
+                <p className="mt-3 text-base text-content-inverse/90 md:text-lg">{event.subtitle}</p>
+                <p className="mt-5 text-sm font-bold text-content-inverse/80">{schedule}</p>
+              </div>
+            </div>
+          </section>
+        );
+      case "benefits":
+        return (
+          <section className="py-8" aria-labelledby="event-benefits-title">
+            <div className="rounded-feature border border-border-subtle bg-surface-raised p-4 shadow-card md:p-6">
+              <div className="mb-5 flex items-center gap-3">
+                <span className="flex h-10 w-10 items-center justify-center rounded-full bg-surface-raised text-action-primary shadow-card"><Gift size={19} /></span>
+                <div>
+                  <h2 id="event-benefits-title" className="text-xl font-bold tracking-[-0.03em]">이벤트 혜택</h2>
+                  <p className="mt-0.5 text-xs text-content-tertiary">받기 버튼을 눌러 내 쿠폰함에 저장하세요.</p>
+                </div>
+              </div>
+              <div className="grid gap-3 md:grid-cols-2">
+                {event.rewards.map((reward) => {
+                  const claimed = confirmedClaimedRewards.has(reward.id);
+                  const isPending = claimReward.isPending && claimReward.variables?.id === reward.id;
+                  const couponClaimAwaitingOwnership = reward.reward_type === "COUPON"
+                    && claimReward.isSuccess
+                    && claimReward.variables?.id === reward.id
+                    && !claimed;
+                  const ready = !effectiveToken
+                    || reward.reward_type !== "COUPON"
+                    || (ownedCouponsQuery.isSuccess && !ownedCouponsQuery.isFetching && !couponClaimAwaitingOwnership);
+                  return <EventBenefitTicket key={reward.id} reward={reward} claimed={claimed} pending={isPending} ready={ready} authenticated={Boolean(effectiveToken)} onClaim={() => effectiveToken ? claimReward.mutate(reward) : router.push(`/login?next=/events/${eventId}`)} />;
+                })}
+              </div>
+              {claimReward.isError ? <p className="mt-3 text-sm font-bold text-status-negative">{apiErrorMessage(claimReward.error)}</p> : null}
+              {ownedCouponsQuery.isError ? <div className="mt-3 text-sm"><p className="font-bold text-action-primary">보유 쿠폰을 불러오지 못해 기존 수령 여부를 확인할 수 없습니다.</p><Button className="mt-2" size="sm" variant="secondary" onClick={() => void ownedCouponsQuery.refetch()}>쿠폰 상태 다시 확인</Button></div> : null}
+              {claimReward.isSuccess && claimReward.variables?.reward_type === "COUPON" && !confirmedClaimedRewards.has(claimReward.variables.id) ? <div className="mt-3 text-sm"><p className="font-bold text-status-warning">발급 응답을 받았지만 보유 쿠폰 목록에서 아직 확인되지 않았습니다.</p><Button className="mt-2" size="sm" variant="secondary" onClick={() => void ownedCouponsQuery.refetch()}>쿠폰 상태 다시 확인</Button></div> : null}
+            </div>
+          </section>
+        );
+      case "products":
+        return (
+          <section className="py-8">
+            <div className="mb-6 border-b border-border-subtle pb-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-xl font-bold">{event.product_display.section_title}</h2>
+                  <p className="mt-1 text-sm text-content-secondary">원하는 마켓과 카테고리로 이벤트 상품을 찾아보세요.</p>
+                </div>
+                <EventSortSelect options={event.product_display.sort_options} value={activeSort} onChange={setSort} />
+              </div>
+              {event.product_display.markets.length > 1 || event.product_display.categories.length > 1 ? (
+                <div className="mt-4 space-y-3 rounded-surface border border-border-subtle bg-surface-raised p-3 shadow-card">
+                  {event.product_display.markets.length > 1 ? (
+                    <EventFilterRow label="마켓" ariaLabel="이벤트 마켓 필터">
+                      <FilterChip selected={!marketID} onClick={() => setMarketID(undefined)}>전체</FilterChip>
+                      {event.product_display.markets.map((market) => <FilterChip key={market.id} selected={marketID === market.id} onClick={() => setMarketID(market.id)}>{market.name}</FilterChip>)}
+                    </EventFilterRow>
+                  ) : null}
+                  {event.product_display.categories.length > 1 ? (
+                    <EventFilterRow label="카테고리" ariaLabel="이벤트 카테고리 필터">
+                      <FilterChip selected={!categoryID} onClick={() => setCategoryID(undefined)}>전체</FilterChip>
+                      {event.product_display.categories.map((category) => <FilterChip key={category.id} selected={categoryID === category.id} onClick={() => setCategoryID(category.id)}>{category.name}</FilterChip>)}
+                    </EventFilterRow>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+
+            {productsQuery.isError ? <ApiErrorState error={productsQuery.error} onRetry={() => void productsQuery.refetch()} retryLabel="이벤트 상품 다시 시도" /> : productsQuery.isLoading ? <ProductSkeleton /> : products.length === 0 ? (
+              <EmptyState
+                icon={<Package className="size-7" />}
+                title="표시할 이벤트 상품이 없습니다"
+                description="다른 이벤트 상품을 준비하고 있으니 잠시 후 다시 확인해주세요."
+              />
+            ) : event.product_display.mode === "MARKET_CAROUSELS" ? (
+              <MarketCarousels products={products} />
+            ) : (
+              <div className="grid grid-cols-2 gap-x-3 gap-y-7 md:grid-cols-4 md:gap-x-5">
+                {products.map((product) => <ProductCard key={product.id} product={product} />)}
+              </div>
+            )}
+            <div ref={loadMoreRef} className="h-10" />
+            {productsQuery.isFetchingNextPage ? <InlineLoadingState className="mt-3" label="이벤트 상품을 더 불러오는 중입니다." /> : null}
+          </section>
+        );
+    }
+  };
+
   return (
     <PageLayout className="pt-0">
       <BackButton fallbackHref="/" className="my-3" />
-      <section>
-        <div className="relative h-[320px] overflow-hidden rounded-md bg-surface-subtle md:h-[420px]">
-          <SafeImage src={event.image_url} alt={event.title} fill sizes="100vw" className="object-cover" priority />
-          <div className={`absolute inset-0 bg-gradient-to-t ${heroTone} to-transparent`} />
-          <div className="absolute inset-x-0 bottom-0 max-w-3xl p-6 text-content-inverse md:p-10">
-            <p className="text-sm font-bold">진행중 이벤트</p>
-            <h1 className="mt-3 text-4xl font-bold md:text-6xl">{event.title}</h1>
-            <p className="mt-3 text-base text-content-inverse/90 md:text-lg">{event.subtitle}</p>
-            <p className="mt-5 text-sm font-bold text-content-inverse/80">{schedule}</p>
-          </div>
-        </div>
-      </section>
-
-      {event.rewards.length ? (
-        <section className="py-8" aria-labelledby="event-benefits-title">
-          <div className="rounded-feature border border-border-subtle bg-surface-raised p-4 shadow-card md:p-6">
-            <div className="mb-5 flex items-center gap-3">
-              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-surface-raised text-action-primary shadow-card"><Gift size={19} /></span>
-              <div>
-                <h2 id="event-benefits-title" className="text-xl font-bold tracking-[-0.03em]">이벤트 혜택</h2>
-                <p className="mt-0.5 text-xs text-content-tertiary">받기 버튼을 눌러 내 쿠폰함에 저장하세요.</p>
-              </div>
-            </div>
-            <div className="grid gap-3 md:grid-cols-2">
-              {[...event.rewards].sort((a, b) => a.sequence - b.sequence || a.id - b.id).map((reward) => {
-                const claimed = confirmedClaimedRewards.has(reward.id);
-                const isPending = claimReward.isPending && claimReward.variables?.id === reward.id;
-                const couponClaimAwaitingOwnership = reward.reward_type === "COUPON"
-                  && claimReward.isSuccess
-                  && claimReward.variables?.id === reward.id
-                  && !claimed;
-                const ready = !effectiveToken
-                  || reward.reward_type !== "COUPON"
-                  || (ownedCouponsQuery.isSuccess && !ownedCouponsQuery.isFetching && !couponClaimAwaitingOwnership);
-                return <EventBenefitTicket key={reward.id} reward={reward} claimed={claimed} pending={isPending} ready={ready} authenticated={Boolean(effectiveToken)} onClaim={() => effectiveToken ? claimReward.mutate(reward) : router.push(`/login?next=/events/${eventId}`)} />;
-              })}
-            </div>
-            {claimReward.isError ? <p className="mt-3 text-sm font-bold text-status-negative">{apiErrorMessage(claimReward.error)}</p> : null}
-            {ownedCouponsQuery.isError ? <div className="mt-3 text-sm"><p className="font-bold text-action-primary">보유 쿠폰을 불러오지 못해 기존 수령 여부를 확인할 수 없습니다.</p><Button className="mt-2" size="sm" variant="secondary" onClick={() => void ownedCouponsQuery.refetch()}>쿠폰 상태 다시 확인</Button></div> : null}
-            {claimReward.isSuccess && claimReward.variables?.reward_type === "COUPON" && !confirmedClaimedRewards.has(claimReward.variables.id) ? <div className="mt-3 text-sm"><p className="font-bold text-status-warning">발급 응답을 받았지만 보유 쿠폰 목록에서 아직 확인되지 않았습니다.</p><Button className="mt-2" size="sm" variant="secondary" onClick={() => void ownedCouponsQuery.refetch()}>쿠폰 상태 다시 확인</Button></div> : null}
-          </div>
-        </section>
-      ) : null}
-
-      {event.product_display.enabled ? (
-        <section className="py-8">
-          <div className="mb-6 border-b border-border-subtle pb-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-xl font-bold">{event.product_display.section_title}</h2>
-                <p className="mt-1 text-sm text-content-secondary">원하는 마켓과 카테고리로 이벤트 상품을 찾아보세요.</p>
-              </div>
-              <EventSortSelect options={event.product_display.sort_options} value={activeSort} onChange={setSort} />
-            </div>
-            {event.product_display.markets.length > 1 || event.product_display.categories.length > 1 ? (
-              <div className="mt-4 space-y-3 rounded-surface border border-border-subtle bg-surface-raised p-3 shadow-card">
-                {event.product_display.markets.length > 1 ? (
-                  <EventFilterRow label="마켓" ariaLabel="이벤트 마켓 필터">
-                    <FilterChip selected={!marketID} onClick={() => setMarketID(undefined)}>전체</FilterChip>
-                    {event.product_display.markets.map((market) => <FilterChip key={market.id} selected={marketID === market.id} onClick={() => setMarketID(market.id)}>{market.name}</FilterChip>)}
-                  </EventFilterRow>
-                ) : null}
-                {event.product_display.categories.length > 1 ? (
-                  <EventFilterRow label="카테고리" ariaLabel="이벤트 카테고리 필터">
-                    <FilterChip selected={!categoryID} onClick={() => setCategoryID(undefined)}>전체</FilterChip>
-                    {event.product_display.categories.map((category) => <FilterChip key={category.id} selected={categoryID === category.id} onClick={() => setCategoryID(category.id)}>{category.name}</FilterChip>)}
-                  </EventFilterRow>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-
-          {productsQuery.isError ? <ApiErrorState error={productsQuery.error} onRetry={() => void productsQuery.refetch()} retryLabel="이벤트 상품 다시 시도" /> : productsQuery.isLoading ? <ProductSkeleton /> : products.length === 0 ? (
-            <EmptyState
-              icon={<Package className="size-7" />}
-              title="표시할 이벤트 상품이 없습니다"
-              description="다른 이벤트 상품을 준비하고 있으니 잠시 후 다시 확인해주세요."
-            />
-          ) : event.product_display.mode === "MARKET_CAROUSELS" ? (
-            <MarketCarousels products={products} />
-          ) : (
-            <div className="grid grid-cols-2 gap-x-3 gap-y-7 md:grid-cols-4 md:gap-x-5">
-              {products.map((product) => <ProductCard key={product.id} product={product} />)}
-            </div>
-          )}
-          <div ref={loadMoreRef} className="h-10" />
-          {productsQuery.isFetchingNextPage ? <InlineLoadingState className="mt-3" label="이벤트 상품을 더 불러오는 중입니다." /> : null}
-        </section>
-      ) : null}
+      {event.sections.map((section) => <Fragment key={section}>{renderSection(section)}</Fragment>)}
     </PageLayout>
   );
 }

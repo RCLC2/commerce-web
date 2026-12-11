@@ -21,22 +21,22 @@ test("the unified home card and search placement disclose sponsorship and preser
     }
     await route.fulfill({ status: 200, contentType: "application/json", json: decisionFor(request.placement_key, request.request_id) });
   });
-  await page.route("**/api/v1/home/placements?**", async (route) => {
-    const requestID = new URL(route.request().url()).searchParams.get("request_id") ?? "";
+  await page.route("**/api/v1/home/screen", async (route) => {
+    const { request_id: requestID } = route.request().postDataJSON() as { request_id: string };
     decisionRequests.set("home.feature_card", requestID);
     await route.fulfill({
       status: 200,
       contentType: "application/json",
       json: {
-        context_text: { status: "EMPTY" },
-        feature_card: {
-          status: "FILLED",
+        sections: [{
+          id: "feature-card",
+          type: "feature-card",
           card: {
             source: "AD",
             card_type: "PRODUCT_CARD",
             decision: decisionFor("home.feature_card", requestID),
           },
-        },
+        }],
       },
     });
   });
