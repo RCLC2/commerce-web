@@ -6,10 +6,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BadgeCheck, Bookmark, Camera, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Heart, MessageSquareText, Minus, Plus, ShoppingBag, SlidersHorizontal, Star } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { apiErrorMessage } from "@/lib/api-client";
-import { cryptoSafeID } from "@/lib/ad-events";
+import type { PDPScreen, PDPSection } from "@/lib/api/catalog";
 import { getEffectiveToken } from "@/lib/auth-token";
 import {
   availableOptionQuantity,
@@ -23,6 +23,7 @@ import { queryKeys } from "@/lib/query-keys";
 import { useSessionStore } from "@/lib/session-store";
 import type { Product, ProductOption } from "@/lib/types";
 import { discountRate, formatPrice } from "@/lib/utils";
+import { ApiErrorState } from "./api-error-state";
 import { CollapsibleProductDetail } from "./collapsible-product-detail";
 import { PDPReviewBanner } from "./home-placement-cards";
 import { PageJumpControls } from "./page-jump-controls";
@@ -41,14 +42,13 @@ class CartPreflightError extends Error {
   }
 }
 
-export function ProductDetailExperience({ productId, initialProduct }: { productId: number; initialProduct?: Product }) {
+export function ProductDetailExperience({ productId, initialScreen }: { productId: number; initialScreen?: PDPScreen }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const token = useSessionStore((state) => state.accessToken);
   const memberID = useSessionStore((state) => state.memberID);
   const hydrated = useSessionStore((state) => state.hydrated);
   const effectiveToken = getEffectiveToken(token);
-  const reviewBannerRequestID = useMemo(() => `pdp-review-${productId}-${cryptoSafeID()}`, [productId]);
   const [quantity, setQuantity] = useState(1);
   const [optionID, setOptionID] = useState<number | null>(null);
   const [activeImage, setActiveImage] = useState(0);
@@ -60,32 +60,23 @@ export function ProductDetailExperience({ productId, initialProduct }: { product
   const dragStartX = useRef<number | null>(null);
   const purchasePanelRef = useRef<HTMLElement | null>(null);
 
-  const productQuery = useQuery({
-    queryKey: [...queryKeys.product(productId), memberID],
-    queryFn: () => api.getProduct(productId, effectiveToken ?? undefined),
-    initialData: initialProduct,
+  const screenQuery = useQuery({
+    queryKey: queryKeys.pdpScreen(productId, memberID),
+    queryFn: ({ signal }) => api.getPDPScreen(productId, effectiveToken, signal),
+    initialData: effectiveToken ? undefined : initialScreen,
+    enabled: hydrated,
   });
+  const screen = screenQuery.data;
+  const showsReviews = screen?.sections.some(({ type }) => type === "reviews");
   const reviewsQuery = useQuery({
     queryKey: queryKeys.productReviews(productId),
     queryFn: () => api.getProductReviews(productId),
+    enabled: showsReviews === true,
   });
   const summaryQuery = useQuery({
     queryKey: [...queryKeys.productReviews(productId), "summary"],
     queryFn: () => api.getProductReviewSummary(productId),
-  });
-  const marketShelfQuery = useQuery({
-    queryKey: queryKeys.productMarketShelf(productId),
-    queryFn: () => api.getProductMarketShelf(productId),
-  });
-  const similarProductsQuery = useQuery({
-    queryKey: queryKeys.similarProducts(productId),
-    queryFn: () => api.getSimilarProducts(productId),
-  });
-  const reviewBannerQuery = useQuery({
-    queryKey: queryKeys.pdpReviewBanner(productId, memberID),
-    queryFn: () => api.pdpReviewBanner(productId, reviewBannerRequestID, effectiveToken),
-    enabled: hydrated,
-    retry: false,
+    enabled: showsReviews === true,
   });
   const likedProductsQuery = useQuery({
     queryKey: queryKeys.likedProducts(memberID),
@@ -100,7 +91,7 @@ export function ProductDetailExperience({ productId, initialProduct }: { product
     refetchOnMount: "always",
   });
 
-  const product = productQuery.data;
+  const product = screen?.detail;
   const reviews = reviewsQuery.data ?? [];
   const summary = summaryQuery.data;
   const liked = includesProduct(likedProductsQuery.data, productId);
@@ -293,12 +284,19 @@ export function ProductDetailExperience({ productId, initialProduct }: { product
     };
   }, [product]);
 
-  if (productQuery.isLoading) {
+  if (!screen && screenQuery.isError) {
+    return (
+      <PageLayout variant="product-detail">
+        <BackButton fallbackHref="/products" />
+        <ApiErrorState className="mt-4" error={screenQuery.error} onRetry={() => void screenQuery.refetch()} />
+      </PageLayout>
+    );
+  }
+  if (!screen || !product) {
     return <PageLayout variant="product-detail"><BackButton fallbackHref="/products" /><LoadingState className="mt-4" label="상품을 불러오는 중입니다." /></PageLayout>;
   }
-  if (productQuery.isError || !product) {
-    return <PageLayout variant="product-detail"><BackButton fallbackHref="/products" /><p className="mt-4">상품을 불러오지 못했습니다.</p></PageLayout>;
-  }
+
+  const showsDetails = screen.sections.some(({ type }) => type === "details");
 
   const images = product.images?.length
     ? [...product.images].sort((a, b) => a.sort_order - b.sort_order)
@@ -346,270 +344,284 @@ export function ProductDetailExperience({ productId, initialProduct }: { product
     setDragOffsetX(0);
   }
 
+  const renderSection = (section: PDPSection) => {
+    switch (section.type) {
+      case "overview":
+        return (
+          <div className="grid gap-8 md:grid-cols-[minmax(0,1fr)_360px] lg:grid-cols-[minmax(0,620px)_420px] lg:justify-between">
+            <section>
+              <div
+                className="group relative aspect-square touch-pan-y select-none overflow-hidden rounded-surface bg-surface-subtle cursor-grab active:cursor-grabbing"
+                aria-roledescription="슬라이드 목록"
+                onPointerDown={startImageDrag}
+                onPointerMove={updateImageDrag}
+                onPointerUp={finishImageDrag}
+                onPointerCancel={cancelImageDrag}
+              >
+                <div
+                  className={`absolute inset-0 ${isDraggingImage ? "" : "transition-transform duration-200 ease-out"}`}
+                  style={{
+                    transform: `translate3d(${dragOffsetX}px, 0, 0)`,
+                    opacity: 1 - Math.min(Math.abs(dragOffsetX) / 720, 0.2),
+                  }}
+                >
+                  <SafeImage
+                    src={images[safeImageIndex]?.url}
+                    alt={images[safeImageIndex]?.alt_text || product.name}
+                    fill
+                    priority={safeImageIndex === 0}
+                    sizes="(max-width: 768px) 100vw, 55vw"
+                    className="pointer-events-none select-none object-cover"
+                  />
+                </div>
+                {images.length > 1 ? (
+                  <>
+                    <GalleryButton label="이전 이미지" side="left" onClick={() => moveImage(-1)}><ChevronLeft size={22} /></GalleryButton>
+                    <GalleryButton label="다음 이미지" side="right" onClick={() => moveImage(1)}><ChevronRight size={22} /></GalleryButton>
+                    <span className="absolute bottom-3 right-3 rounded-full bg-black/65 px-3 py-1 text-xs font-bold text-content-inverse">
+                      {safeImageIndex + 1} / {images.length}
+                    </span>
+                  </>
+                ) : null}
+              </div>
+              {images.length > 1 ? (
+                <div className="mt-3 flex gap-2 overflow-x-auto pb-1" aria-label="상품 이미지 썸네일">
+                  {images.map((image, index) => (
+                    <Button variant="ghost" size="icon"
+                      key={`${image.url}-${index}`}
+                      type="button"
+                      className={`relative h-16 w-16 shrink-0 overflow-hidden rounded-control border-2 ${index === safeImageIndex ? "border-action-primary" : "border-transparent"}`}
+                      onClick={() => setActiveImage(index)}
+                      aria-label={`${index + 1}번 이미지 보기`}
+                    >
+                      <SafeImage src={image.url} alt="" fill sizes="64px" className="object-cover" />
+                    </Button>
+                  ))}
+                </div>
+              ) : null}
+            </section>
+
+            <aside ref={purchasePanelRef} className="md:sticky md:top-24 md:flex md:self-stretch md:flex-col">
+              <div className="border-b border-border-subtle pb-5">
+                <Link href={`/markets/${product.market_id}`} className="inline-flex items-center gap-1 text-sm font-bold text-content-secondary hover:text-action-primary">
+                  {product.market_name ?? `마켓 ${product.market_id}`}
+                  <ChevronRight size={16} className="shrink-0 text-content-tertiary" aria-hidden="true" />
+                </Link>
+                <h1 className="mt-2 text-2xl font-bold leading-tight">{product.name}</h1>
+                {showsReviews ? (
+                  <Link href={`/products/${product.id}/reviews`} className="mt-3 inline-flex min-h-11 items-center gap-2 text-sm text-content-secondary hover:text-action-primary" aria-label="상품 리뷰 모두 보기">
+                    <Star size={16} className="fill-brand text-action-primary" aria-hidden="true" />
+                    {summaryQuery.isLoading ? (
+                      <span className="inline-flex" role="status" aria-label="별점을 불러오는 중입니다."><LoadingSpinner className="size-4" aria-hidden="true" /></span>
+                    ) : summaryQuery.isError || !summary ? (
+                      <span>별점 정보를 불러오지 못했습니다.</span>
+                    ) : (
+                      <>
+                        <span className="font-bold">{summary.average_rating.toFixed(1)}</span>
+                        <span>{summary.review_count.toLocaleString("ko-KR")}개 리뷰</span>
+                      </>
+                    )}
+                    <ChevronRight size={15} aria-hidden="true" />
+                  </Link>
+                ) : null}
+                <div className="mt-5 flex items-baseline gap-2">
+                  {saleRate > 0 ? <span className="text-2xl font-bold text-action-primary">{saleRate}%</span> : null}
+                  <span className="text-3xl font-bold">{formatPrice(price)}</span>
+                </div>
+                {saleRate > 0 ? <p className="mt-1 text-sm text-content-secondary line-through">{formatPrice(product.base_price)}</p> : null}
+                {couponQuote && couponPrice ? (
+                  <div className="mt-3 rounded-control border border-promotion/20 bg-promotion-subtle px-3 py-2.5 text-promotion">
+                    <p className="text-xs font-bold">{couponQuote.source === "OWNED" ? "보유 쿠폰 적용 시" : couponQuote.issue_required ? "쿠폰을 받으면" : "쿠폰 적용 시"}</p>
+                    <p className="mt-0.5 text-xl font-bold">{formatPrice(couponPrice)}</p>
+                  </div>
+                ) : null}
+                <div className="mt-4 rounded-control border border-border-subtle bg-surface-subtle px-3 py-3 text-sm" aria-label="배송 안내">
+                  <dl className="space-y-2">
+                    <div className="flex gap-4">
+                      <dt className="w-14 shrink-0 font-bold text-content-secondary">배송비</dt>
+                      <dd className="font-bold">{product.delivery?.shipping_fee !== undefined ? product.delivery.shipping_fee === 0 ? "무료배송" : formatPrice(product.delivery.shipping_fee) : "주문서에서 확인"}</dd>
+                    </div>
+                    {product.delivery_label ? (
+                      <div className="flex gap-4">
+                        <dt className="w-14 shrink-0 font-bold text-content-secondary">배송 안내</dt>
+                        <dd className="font-bold">{product.delivery_label}</dd>
+                      </div>
+                    ) : null}
+                  </dl>
+                </div>
+              </div>
+
+              <div className="py-5">
+                {product.summary_description ? <p className="text-sm leading-6 text-content-secondary">{product.summary_description}</p> : showsDetails ? (
+                  <Link href="#product-details" className="inline-flex min-h-11 items-center gap-2 text-sm text-content-secondary underline-offset-4 hover:text-content-primary hover:underline">
+                    상품 상세 정보 보기 <ChevronDown size={16} className="shrink-0" aria-hidden="true" />
+                  </Link>
+                ) : null}
+              </div>
+              <div className="relative mb-4 border-b border-border-subtle pb-3">
+                <p className="text-xs font-bold text-action-primary">구매 옵션</p>
+                <h2 className="mt-1 text-base font-bold">옵션과 수량을 확인하세요</h2>
+              </div>
+              <PurchaseControls
+                  selectionInSheet
+                  selectionOpen={purchaseOpen}
+                  product={product}
+                  selectedOption={selectedOption}
+                  quantity={purchaseQuantity}
+                  availableQuantity={availableQuantity}
+                  liked={liked}
+                  wishlisted={wishlisted}
+                  cartPending={addCart.isPending}
+                  likePending={likeMutation.isPending}
+                  wishlistPending={wishlistMutation.isPending}
+                  likeReady={!effectiveToken || (likedProductsQuery.isSuccess && !likedProductsQuery.isFetching)}
+                  wishlistReady={!effectiveToken || (wishlistQuery.isSuccess && !wishlistQuery.isFetching)}
+                  engagementLoading={engagementLoading}
+                  likeError={likeError ? `좋아요 상태를 처리하지 못했습니다. ${apiErrorMessage(likeError)}` : undefined}
+                  wishlistError={wishlistError ? `찜 상태를 처리하지 못했습니다. ${apiErrorMessage(wishlistError)}` : undefined}
+                  added={addCart.isSuccess}
+                  cartError={addCart.isError ? addCart.error instanceof CartPreflightError ? addCart.error.message : `장바구니 반영 여부를 확인하지 못했습니다. ${apiErrorMessage(addCart.error)}` : undefined}
+                  cartRetrySafe={addCart.error instanceof CartPreflightError}
+                  authenticated={Boolean(effectiveToken)}
+                  onOption={handleOption}
+                  onQuantity={handleQuantity}
+                  onLike={() => handleProtectedEngagement("like")}
+                  onWishlist={() => handleProtectedEngagement("wishlist")}
+                  onRetryLike={retryLike}
+                  onRetryWishlist={retryWishlist}
+                  onCart={() => { if (addCart.isSuccess || (addCart.isError && !(addCart.error instanceof CartPreflightError))) handleCartAction(); else setPurchaseOpen(true); }}
+              />
+            </aside>
+          </div>
+        );
+      case "market-shelf":
+        return (
+          <PDPShelfSection
+            eyebrow="이 마켓의 추천"
+            title={`${product.market_name ?? "이 마켓"}의 추천 상품`}
+            description={section.shelf.mode === "NEWEST" ? "이 마켓에 새로 등록된 상품 순으로 보여드려요." : "플랫폼 추천 순서로 엄선한 이 마켓의 상품이에요."}
+            products={section.shelf.items}
+          />
+        );
+      case "reviews":
+        return (
+          <section className="mt-10 border-y border-border-subtle py-7" aria-labelledby="review-carousel-title">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-bold tracking-normal text-action-primary">구매 후기</p>
+                <h2 id="review-carousel-title" className="mt-1 text-2xl font-bold">상품 리뷰</h2>
+              </div>
+              <div className="flex shrink-0 flex-col items-end gap-1">
+                <Link href={`/products/${product.id}/reviews`} className="inline-flex min-h-11 items-center gap-1 text-sm font-bold text-action-primary hover:text-action-primary-pressed">
+                  모두보기 <ChevronRight size={16} aria-hidden="true" />
+                </Link>
+                {summary ? (
+                  <div className="text-right text-sm font-bold text-content-secondary">
+                    <p>리뷰 {summary.review_count.toLocaleString("ko-KR")}개</p>
+                    <p className="mt-1 flex items-center justify-end gap-1 text-xs">
+                      <Camera size={13} aria-hidden="true" />
+                      포토 리뷰 {(summary.photo_review_count ?? 0).toLocaleString("ko-KR")}개
+                    </p>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+            {reviewsQuery.isLoading ? <InlineLoadingState className="mt-5" label="리뷰를 불러오는 중입니다." /> : null}
+            {reviewsQuery.isError ? <p className="mt-5 rounded-control border border-status-negative-border bg-status-negative-subtle p-3 text-sm font-bold text-status-negative" role="alert">리뷰를 불러오지 못했습니다.</p> : null}
+            {!reviewsQuery.isLoading && !reviewsQuery.isError ? (
+              <div className="no-scrollbar mt-5 flex snap-x gap-4 overflow-x-auto pb-3">
+                {reviews.length ? reviews.map((review) => {
+                  const reviewImage = review.images?.[0];
+                  const reviewImageURL = reviewImage?.thumbnail_url || reviewImage?.detail_url || reviewImage?.url;
+                  return (
+                    <article key={review.id} className="w-[88vw] max-w-md shrink-0 snap-start rounded-surface border border-border-subtle bg-surface-raised p-5 shadow-card">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface-subtle text-xs font-bold text-content-secondary">
+                            {(review.reviewer_name ?? "구매자").slice(-4, -2)}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-bold">{review.reviewer_name ?? "구매자"}</p>
+                            <p className="mt-0.5 text-xs text-content-secondary">
+                              {review.created_at ? new Date(review.created_at).toLocaleDateString("ko-KR") : "작성일 미제공"}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 text-action-primary">
+                          <Star size={15} className="fill-brand" />
+                          <span className="text-sm font-bold">{review.rating.toFixed(1)}</span>
+                        </div>
+                      </div>
+
+                      <div className="mt-3 flex flex-wrap gap-1.5 text-xs">
+                        {review.verified_purchase ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-status-positive-subtle px-2 py-1 font-bold text-status-positive">
+                            <BadgeCheck size={13} />
+                            구매 인증
+                          </span>
+                        ) : null}
+                        {review.option?.value ? (
+                          <span className="rounded-full bg-surface-subtle px-2 py-1 font-bold text-content-secondary">
+                            {review.option.name}: {review.option.value}
+                          </span>
+                        ) : null}
+                        {review.height_at_time ? <span className="rounded-full bg-surface-subtle px-2 py-1 text-content-secondary">{review.height_at_time}cm</span> : null}
+                        {review.weight_at_time ? <span className="rounded-full bg-surface-subtle px-2 py-1 text-content-secondary">{review.weight_at_time}kg</span> : null}
+                      </div>
+
+                      <div className={`mt-3 ${reviewImageURL ? "grid grid-cols-[1fr_88px] gap-3" : ""}`}>
+                        <p className="line-clamp-4 text-sm leading-6 text-content-secondary">{review.content}</p>
+                        {reviewImageURL ? (
+                          <div className="relative h-[88px] overflow-hidden rounded-lg bg-surface-subtle">
+                            <SafeImage src={reviewImageURL} alt="리뷰 첨부 이미지" fill sizes="88px" className="object-cover" />
+                          </div>
+                        ) : null}
+                      </div>
+                    </article>
+                  );
+                }) : (
+                  <EmptyState
+                    className="w-full"
+                    icon={<MessageSquareText className="size-7" />}
+                    title="아직 등록된 리뷰가 없습니다"
+                    description="첫 번째 구매 후기를 남겨 다른 고객의 선택을 도와주세요."
+                  />
+                )}
+              </div>
+            ) : null}
+          </section>
+        );
+      case "review-banner":
+        return <PDPReviewBanner card={section.banner} token={effectiveToken} memberID={memberID} />;
+      case "details":
+        return (
+          <section id="product-details" className="scroll-mt-24 pt-10">
+            <div className="mx-auto max-w-3xl">
+              <h2 className="text-2xl font-bold">상품 상세 정보</h2>
+              <CollapsibleProductDetail
+                key={product.id}
+                className="mt-6 overflow-hidden rounded-surface border border-border-subtle bg-surface-raised text-content-primary"
+                html={detailHtml}
+              />
+            </div>
+          </section>
+        );
+      case "similar-products":
+        return (
+          <PDPShelfSection
+            eyebrow="비슷한 상품"
+            title="비슷한 상품 추천"
+            description="카테고리, 스타일, 가격대를 함께 살펴 골랐어요."
+            products={section.products}
+          />
+        );
+    }
+  };
+
   return (
     <PageLayout variant="product-detail">
       <BackButton fallbackHref="/products" className="mb-3" />
-      <div className="grid gap-8 md:grid-cols-[minmax(0,1fr)_360px] lg:grid-cols-[minmax(0,620px)_420px] lg:justify-between">
-        <section>
-          <div
-            className="group relative aspect-square touch-pan-y select-none overflow-hidden rounded-surface bg-surface-subtle cursor-grab active:cursor-grabbing"
-            aria-roledescription="슬라이드 목록"
-            onPointerDown={startImageDrag}
-            onPointerMove={updateImageDrag}
-            onPointerUp={finishImageDrag}
-            onPointerCancel={cancelImageDrag}
-          >
-            <div
-              className={`absolute inset-0 ${isDraggingImage ? "" : "transition-transform duration-200 ease-out"}`}
-              style={{
-                transform: `translate3d(${dragOffsetX}px, 0, 0)`,
-                opacity: 1 - Math.min(Math.abs(dragOffsetX) / 720, 0.2),
-              }}
-            >
-              <SafeImage
-                src={images[safeImageIndex]?.url}
-                alt={images[safeImageIndex]?.alt_text || product.name}
-                fill
-                priority={safeImageIndex === 0}
-                sizes="(max-width: 768px) 100vw, 55vw"
-                className="pointer-events-none select-none object-cover"
-              />
-            </div>
-            {images.length > 1 ? (
-              <>
-                <GalleryButton label="이전 이미지" side="left" onClick={() => moveImage(-1)}><ChevronLeft size={22} /></GalleryButton>
-                <GalleryButton label="다음 이미지" side="right" onClick={() => moveImage(1)}><ChevronRight size={22} /></GalleryButton>
-                <span className="absolute bottom-3 right-3 rounded-full bg-black/65 px-3 py-1 text-xs font-bold text-content-inverse">
-                  {safeImageIndex + 1} / {images.length}
-                </span>
-              </>
-            ) : null}
-          </div>
-          {images.length > 1 ? (
-            <div className="mt-3 flex gap-2 overflow-x-auto pb-1" aria-label="상품 이미지 썸네일">
-              {images.map((image, index) => (
-                <Button variant="ghost" size="icon"
-                  key={`${image.url}-${index}`}
-                  type="button"
-                  className={`relative h-16 w-16 shrink-0 overflow-hidden rounded-control border-2 ${index === safeImageIndex ? "border-action-primary" : "border-transparent"}`}
-                  onClick={() => setActiveImage(index)}
-                  aria-label={`${index + 1}번 이미지 보기`}
-                >
-                  <SafeImage src={image.url} alt="" fill sizes="64px" className="object-cover" />
-                </Button>
-              ))}
-            </div>
-          ) : null}
-        </section>
-
-        <aside ref={purchasePanelRef} className="md:sticky md:top-24 md:flex md:self-stretch md:flex-col">
-          <div className="border-b border-border-subtle pb-5">
-            <Link href={`/markets/${product.market_id}`} className="inline-flex items-center gap-1 text-sm font-bold text-content-secondary hover:text-action-primary">
-              {product.market_name ?? `마켓 ${product.market_id}`}
-              <ChevronRight size={16} className="shrink-0 text-content-tertiary" aria-hidden="true" />
-            </Link>
-            <h1 className="mt-2 text-2xl font-bold leading-tight">{product.name}</h1>
-            <Link href={`/products/${product.id}/reviews`} className="mt-3 inline-flex min-h-11 items-center gap-2 text-sm text-content-secondary hover:text-action-primary" aria-label="상품 리뷰 모두 보기">
-              <Star size={16} className="fill-brand text-action-primary" aria-hidden="true" />
-              {summaryQuery.isLoading ? (
-                <span className="inline-flex" role="status" aria-label="별점을 불러오는 중입니다."><LoadingSpinner className="size-4" aria-hidden="true" /></span>
-              ) : summaryQuery.isError || !summary ? (
-                <span>별점 정보를 불러오지 못했습니다.</span>
-              ) : (
-                <>
-                  <span className="font-bold">{summary.average_rating.toFixed(1)}</span>
-                  <span>{summary.review_count.toLocaleString("ko-KR")}개 리뷰</span>
-                </>
-              )}
-              <ChevronRight size={15} aria-hidden="true" />
-            </Link>
-            <div className="mt-5 flex items-baseline gap-2">
-              {saleRate > 0 ? <span className="text-2xl font-bold text-action-primary">{saleRate}%</span> : null}
-              <span className="text-3xl font-bold">{formatPrice(price)}</span>
-            </div>
-            {saleRate > 0 ? <p className="mt-1 text-sm text-content-secondary line-through">{formatPrice(product.base_price)}</p> : null}
-            {couponQuote && couponPrice ? (
-              <div className="mt-3 rounded-control border border-promotion/20 bg-promotion-subtle px-3 py-2.5 text-promotion">
-                <p className="text-xs font-bold">{couponQuote.source === "OWNED" ? "보유 쿠폰 적용 시" : couponQuote.issue_required ? "쿠폰을 받으면" : "쿠폰 적용 시"}</p>
-                <p className="mt-0.5 text-xl font-bold">{formatPrice(couponPrice)}</p>
-              </div>
-            ) : null}
-            <div className="mt-4 rounded-control border border-border-subtle bg-surface-subtle px-3 py-3 text-sm" aria-label="배송 안내">
-              <dl className="space-y-2">
-                <div className="flex gap-4">
-                  <dt className="w-14 shrink-0 font-bold text-content-secondary">배송비</dt>
-                  <dd className="font-bold">{product.delivery?.shipping_fee !== undefined ? product.delivery.shipping_fee === 0 ? "무료배송" : formatPrice(product.delivery.shipping_fee) : "주문서에서 확인"}</dd>
-                </div>
-                {product.delivery_label ? (
-                  <div className="flex gap-4">
-                    <dt className="w-14 shrink-0 font-bold text-content-secondary">배송 안내</dt>
-                    <dd className="font-bold">{product.delivery_label}</dd>
-                  </div>
-                ) : null}
-              </dl>
-            </div>
-          </div>
-
-          <div className="py-5">
-            {product.summary_description ? <p className="text-sm leading-6 text-content-secondary">{product.summary_description}</p> : (
-              <Link href="#product-details" className="inline-flex min-h-11 items-center gap-2 text-sm text-content-secondary underline-offset-4 hover:text-content-primary hover:underline">
-                상품 상세 정보 보기 <ChevronDown size={16} className="shrink-0" aria-hidden="true" />
-              </Link>
-            )}
-          </div>
-          <div className="relative mb-4 border-b border-border-subtle pb-3">
-            <p className="text-xs font-bold text-action-primary">구매 옵션</p>
-            <h2 className="mt-1 text-base font-bold">옵션과 수량을 확인하세요</h2>
-          </div>
-          <PurchaseControls
-              selectionInSheet
-              selectionOpen={purchaseOpen}
-              product={product}
-              selectedOption={selectedOption}
-              quantity={purchaseQuantity}
-              availableQuantity={availableQuantity}
-              liked={liked}
-              wishlisted={wishlisted}
-              cartPending={addCart.isPending}
-              likePending={likeMutation.isPending}
-              wishlistPending={wishlistMutation.isPending}
-              likeReady={!effectiveToken || (likedProductsQuery.isSuccess && !likedProductsQuery.isFetching)}
-              wishlistReady={!effectiveToken || (wishlistQuery.isSuccess && !wishlistQuery.isFetching)}
-              engagementLoading={engagementLoading}
-              likeError={likeError ? `좋아요 상태를 처리하지 못했습니다. ${apiErrorMessage(likeError)}` : undefined}
-              wishlistError={wishlistError ? `찜 상태를 처리하지 못했습니다. ${apiErrorMessage(wishlistError)}` : undefined}
-              added={addCart.isSuccess}
-              cartError={addCart.isError ? addCart.error instanceof CartPreflightError ? addCart.error.message : `장바구니 반영 여부를 확인하지 못했습니다. ${apiErrorMessage(addCart.error)}` : undefined}
-              cartRetrySafe={addCart.error instanceof CartPreflightError}
-              authenticated={Boolean(effectiveToken)}
-              onOption={handleOption}
-              onQuantity={handleQuantity}
-              onLike={() => handleProtectedEngagement("like")}
-              onWishlist={() => handleProtectedEngagement("wishlist")}
-              onRetryLike={retryLike}
-              onRetryWishlist={retryWishlist}
-              onCart={() => { if (addCart.isSuccess || (addCart.isError && !(addCart.error instanceof CartPreflightError))) handleCartAction(); else setPurchaseOpen(true); }}
-          />
-        </aside>
-      </div>
-
-      <PDPShelfSection
-        eyebrow="이 마켓의 추천"
-        title={`${product.market_name ?? "이 마켓"}의 추천 상품`}
-        description={marketShelfQuery.data?.mode === "NEWEST" ? "이 마켓에 새로 등록된 상품 순으로 보여드려요." : "플랫폼 추천 순서로 엄선한 이 마켓의 상품이에요."}
-        products={marketShelfQuery.data?.items ?? []}
-      />
-
-      <section className="mt-10 border-y border-border-subtle py-7" aria-labelledby="review-carousel-title">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <p className="text-xs font-bold tracking-normal text-action-primary">구매 후기</p>
-            <h2 id="review-carousel-title" className="mt-1 text-2xl font-bold">상품 리뷰</h2>
-          </div>
-          <div className="flex shrink-0 flex-col items-end gap-1">
-            <Link href={`/products/${product.id}/reviews`} className="inline-flex min-h-11 items-center gap-1 text-sm font-bold text-action-primary hover:text-action-primary-pressed">
-              모두보기 <ChevronRight size={16} aria-hidden="true" />
-            </Link>
-            {summary ? (
-              <div className="text-right text-sm font-bold text-content-secondary">
-                <p>리뷰 {summary.review_count.toLocaleString("ko-KR")}개</p>
-                <p className="mt-1 flex items-center justify-end gap-1 text-xs">
-                  <Camera size={13} aria-hidden="true" />
-                  포토 리뷰 {(summary.photo_review_count ?? 0).toLocaleString("ko-KR")}개
-                </p>
-              </div>
-            ) : null}
-          </div>
-        </div>
-        {reviewsQuery.isLoading ? <InlineLoadingState className="mt-5" label="리뷰를 불러오는 중입니다." /> : null}
-        {reviewsQuery.isError ? <p className="mt-5 rounded-control border border-status-negative-border bg-status-negative-subtle p-3 text-sm font-bold text-status-negative" role="alert">리뷰를 불러오지 못했습니다.</p> : null}
-        {!reviewsQuery.isLoading && !reviewsQuery.isError ? (
-          <div className="no-scrollbar mt-5 flex snap-x gap-4 overflow-x-auto pb-3">
-            {reviews.length ? reviews.map((review) => {
-              const reviewImage = review.images?.[0];
-              const reviewImageURL = reviewImage?.thumbnail_url || reviewImage?.detail_url || reviewImage?.url;
-              return (
-                <article key={review.id} className="w-[88vw] max-w-md shrink-0 snap-start rounded-surface border border-border-subtle bg-surface-raised p-5 shadow-card">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface-subtle text-xs font-bold text-content-secondary">
-                        {(review.reviewer_name ?? "구매자").slice(-4, -2)}
-                      </span>
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-bold">{review.reviewer_name ?? "구매자"}</p>
-                        <p className="mt-0.5 text-xs text-content-secondary">
-                          {review.created_at ? new Date(review.created_at).toLocaleDateString("ko-KR") : "작성일 미제공"}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1 text-action-primary">
-                      <Star size={15} className="fill-brand" />
-                      <span className="text-sm font-bold">{review.rating.toFixed(1)}</span>
-                    </div>
-                  </div>
-
-                  <div className="mt-3 flex flex-wrap gap-1.5 text-xs">
-                    {review.verified_purchase ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-status-positive-subtle px-2 py-1 font-bold text-status-positive">
-                        <BadgeCheck size={13} />
-                        구매 인증
-                      </span>
-                    ) : null}
-                    {review.option?.value ? (
-                      <span className="rounded-full bg-surface-subtle px-2 py-1 font-bold text-content-secondary">
-                        {review.option.name}: {review.option.value}
-                      </span>
-                    ) : null}
-                    {review.height_at_time ? <span className="rounded-full bg-surface-subtle px-2 py-1 text-content-secondary">{review.height_at_time}cm</span> : null}
-                    {review.weight_at_time ? <span className="rounded-full bg-surface-subtle px-2 py-1 text-content-secondary">{review.weight_at_time}kg</span> : null}
-                  </div>
-
-                  <div className={`mt-3 ${reviewImageURL ? "grid grid-cols-[1fr_88px] gap-3" : ""}`}>
-                    <p className="line-clamp-4 text-sm leading-6 text-content-secondary">{review.content}</p>
-                    {reviewImageURL ? (
-                      <div className="relative h-[88px] overflow-hidden rounded-lg bg-surface-subtle">
-                        <SafeImage src={reviewImageURL} alt="리뷰 첨부 이미지" fill sizes="88px" className="object-cover" />
-                      </div>
-                    ) : null}
-                  </div>
-                </article>
-              );
-            }) : (
-              <EmptyState
-                className="w-full"
-                icon={<MessageSquareText className="size-7" />}
-                title="아직 등록된 리뷰가 없습니다"
-                description="첫 번째 구매 후기를 남겨 다른 고객의 선택을 도와주세요."
-              />
-            )}
-          </div>
-        ) : null}
-      </section>
-
-      <PDPReviewBanner
-        card={reviewBannerQuery.data?.card}
-        token={effectiveToken}
-        memberID={memberID}
-      />
-
-      <section id="product-details" className="scroll-mt-24 pt-10">
-        <div className="mx-auto max-w-3xl">
-          <h2 className="text-2xl font-bold">상품 상세 정보</h2>
-          <CollapsibleProductDetail
-            key={product.id}
-            className="mt-6 overflow-hidden rounded-surface border border-border-subtle bg-surface-raised text-content-primary"
-            html={detailHtml}
-          />
-        </div>
-      </section>
-
-      <PDPShelfSection
-        eyebrow="비슷한 상품"
-        title="비슷한 상품 추천"
-        description="카테고리, 스타일, 가격대를 함께 살펴 골랐어요."
-        products={similarProductsQuery.data?.items ?? []}
-      />
-
+      {screen.sections.map((section) => <Fragment key={section.type}>{renderSection(section)}</Fragment>)}
       <PageJumpControls />
 
       <div

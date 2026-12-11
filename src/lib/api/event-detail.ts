@@ -17,6 +17,7 @@ const eventRewardSchema = z.object({
   sequence: z.number().int(),
 });
 const eventFilterSchema = z.object({ id: identifier, name: z.string() });
+const eventSectionSchema = z.enum(["hero", "benefits", "products"]);
 const eventDetailSchema = z.object({
   id: identifier,
   title: z.string(),
@@ -27,6 +28,10 @@ const eventDetailSchema = z.object({
   starts_at: z.string().nullable(),
   ends_at: z.string().nullable(),
   design_variant: z.string(),
+  sections: z.array(z.unknown()).transform((sections) => sections.flatMap((section) => {
+    const parsed = eventSectionSchema.safeParse(section);
+    return parsed.success ? [parsed.data] : [];
+  })).refine((sections) => sections.includes("hero"), "이벤트 대표 영역이 필요합니다."),
   product_display: z.object({
     enabled: z.boolean(),
     mode: z.enum(["PRODUCT_GRID", "MARKET_CAROUSELS"]),

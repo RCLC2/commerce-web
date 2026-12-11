@@ -1,15 +1,15 @@
 "use client";
 
-import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Package, Sparkles, Store } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
-import { api } from "@/lib/api";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { homeScreenApi, type HomeRecommendationPage, type HomeScreen, type HomeScreenSection } from "@/lib/api/home-screen";
 import { cryptoSafeID } from "@/lib/ad-events";
 import { getEffectiveToken } from "@/lib/auth-token";
 import { couponPriceForProduct } from "@/lib/product-card-pricing";
 import { queryKeys } from "@/lib/query-keys";
-import type { CMSHomeSection, CommerceEvent, HomeCategoryChip, Product } from "@/lib/types";
+import type { CommerceEvent, HomeCategoryChip, Product } from "@/lib/types";
 import { useSessionStore } from "@/lib/session-store";
 import { ApiErrorState } from "./api-error-state";
 import { ProductCard } from "./product-card";
@@ -18,47 +18,27 @@ import { HomeContextTextCard, HomeFeatureCard } from "./home-placement-cards";
 import { PageLayout } from "./page-layout";
 import { SafeImage } from "./safe-image";
 import { Button } from "./ui/button";
+import { ButtonLink } from "./ui/button-link";
 import { EmptyState, LoadingState } from "./ui/feedback";
 
 
-function productsForHomeSection(section: CMSHomeSection) {
-  if (section.api_url.includes("/products/promotions")) {
-    return api.listPromotionProducts();
-  }
-  if (section.api_url.includes("/products/latest")) {
-    return api.listLatestProducts();
-  }
-  return api.listPopularProducts();
+type HomePageResult =
+  | { type: "screen"; screen: HomeScreen }
+  | { type: "recommendations"; page: HomeRecommendationPage };
+
+function recommendationsFrom(result: HomePageResult) {
+  if (result.type === "recommendations") return result.page;
+  return result.screen.sections.find((section) => section.type === "recommendations")?.page;
 }
 
-function isLegacyRecommendationSection(section: CMSHomeSection) {
-  return section.api_url.includes("/products/recommendations");
-}
+function nextRecommendationOffset(lastResult: HomePageResult, results: HomePageResult[]) {
+  const page = recommendationsFrom(lastResult);
+  if (page?.next_offset === undefined) return undefined;
 
-export function usesEdgeChevronControls(section: CMSHomeSection) {
-  try {
-    const pathname = new URL(section.api_url, "https://commerce.local").pathname.replace(/\/+$/, "");
-    return pathname === "/api/v1/products/popular" || pathname === "/api/v1/products/promotions";
-  } catch {
-    return false;
-  }
-}
-
-const HOME_RECOMMENDATION_PAGE_SIZE = 12;
-
-function nextRecommendationOffset(lastPage: { products: Product[] }, pages: Array<{ products: Product[] }>) {
-  if (lastPage.products.length < HOME_RECOMMENDATION_PAGE_SIZE) {
-    return undefined;
-  }
-
-  const previousProductIDs = new Set(
-    pages.slice(0, -1).flatMap((page) => page.products.map((product) => product.id)),
-  );
-  if (lastPage.products.every((product) => previousProductIDs.has(product.id))) {
-    return undefined;
-  }
-
-  return pages.length * HOME_RECOMMENDATION_PAGE_SIZE;
+  const previousIDs = new Set(results.slice(0, -1).flatMap((result) =>
+    recommendationsFrom(result)?.products.map((product) => product.id) ?? [],
+  ));
+  return page.products.every((product) => previousIDs.has(product.id)) ? undefined : page.next_offset;
 }
 
 function HomeCategoryChipLink({ chip, className }: { chip: HomeCategoryChip; className?: string }) {
@@ -169,178 +149,151 @@ export function HomePage() {
   const memberID = useSessionStore((state) => state.memberID);
   const hydrated = useSessionStore((state) => state.hydrated);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
-  const [homePlacementRequestID] = useState(() => `home-${cryptoSafeID()}`);
+  const [requestID] = useState(() => `home-${cryptoSafeID()}`);
   const effectiveToken = getEffectiveToken(token);
-  const eventsQuery = useQuery({
-    queryKey: queryKeys.events,
-    queryFn: api.listEvents,
-  });
-  const events = eventsQuery.data ?? [];
-  const homeCategoryChipsQuery = useQuery({
-    queryKey: queryKeys.homeCategoryChips,
-    queryFn: api.listHomeCategoryChips,
-  });
-  const homeCategoryChips = homeCategoryChipsQuery.data ?? [];
-  const homeSectionsQuery = useQuery({
-    queryKey: ["home-sections"],
-    queryFn: api.listHomeSections,
-  });
-  const homeSections = homeSectionsQuery.data ?? [];
-  const homePlacementsQuery = useQuery({
-    queryKey: queryKeys.homePlacements(memberID),
-    queryFn: () => api.homePlacements(homePlacementRequestID, effectiveToken),
-    enabled: hydrated,
-    retry: false,
-  });
-  const recommendationQuery = useInfiniteQuery({
-    queryKey: queryKeys.homeRecommendations(memberID),
-    initialPageParam: 0,
-    queryFn: async ({ pageParam }) => {
-      if (!effectiveToken) {
-        return {
-          source: "GUEST" as const,
-          products: await api.listPopularProducts({ limit: HOME_RECOMMENDATION_PAGE_SIZE, offset: pageParam }),
-        };
-      }
-      const recommendations = await api.listMyRecommendations(effectiveToken, {
-        limit: HOME_RECOMMENDATION_PAGE_SIZE,
-        offset: pageParam,
-      });
-      return {
-        source: recommendations[0]?.source ?? "BATCH",
-        products: recommendations.map((recommendation) => recommendation.product),
-      };
-    },
+  const screenQuery = useInfiniteQuery({
+    queryKey: [...queryKeys.homeScreen(memberID), requestID],
+    initialPageParam: null as number | null,
+    queryFn: async ({ pageParam, signal }): Promise<HomePageResult> => pageParam === null
+      ? { type: "screen", screen: await homeScreenApi.homeScreen(requestID, effectiveToken, signal) }
+      : { type: "recommendations", page: await homeScreenApi.homeRecommendationPage(pageParam, effectiveToken, signal) },
     getNextPageParam: nextRecommendationOffset,
     enabled: hydrated,
-  });
-  const recommendationProducts = Array.from(
-    new Map(
-      (recommendationQuery.data?.pages.flatMap((page) => page.products) ?? [])
-        .map((product) => [product.id, product] as const),
-    ).values(),
-  );
-  const profileQuery = useQuery({
-    queryKey: queryKeys.homeMe(memberID),
-    queryFn: () => api.me(effectiveToken ?? ""),
-    enabled: Boolean(effectiveToken),
-  });
-  const profile = profileQuery.data;
-  const profileName = profile?.email?.split("@")[0] || "회원";
-  const recommendationSource = recommendationQuery.data?.pages[0]?.source ?? (hydrated && !effectiveToken ? "GUEST" : undefined);
-  const recommendationTitle = recommendationSource === "GUEST"
-    ? "많이 보는 상품"
-    : recommendationSource === "FALLBACK"
-      ? "요즘 인기 있는 상품"
-      : `${profileName}님이 많이 보는 상품`;
-  const recommendationDescription = recommendationSource === "GUEST"
-    ? "로그인하면 취향과 쇼핑 활동을 반영한 추천을 볼 수 있어요."
-    : recommendationSource === "FALLBACK"
-      ? "취향을 더 알아가는 동안 회원들이 많이 보는 상품을 보여드려요."
-      : "최근 활동과 선호를 반영해 고른 상품이에요.";
-  const displayHomeCategoryChips = [...homeCategoryChips].sort((a, b) => a.sequence - b.sequence || a.id - b.id);
-  const displayHomeSections = [...homeSections]
-    .filter((section) => !isLegacyRecommendationSection(section))
-    .sort((a, b) => a.sequence - b.sequence || a.id - b.id);
-  const homeSectionQueries = useQueries({
-    queries: displayHomeSections.map((section) => ({
-      queryKey: ["home-section-products", section.api_url],
-      queryFn: () => productsForHomeSection(section),
-    })),
+    retry: false,
+    refetchOnWindowFocus: false,
   });
 
-  const { fetchNextPage, hasNextPage, isFetchingNextPage } = recommendationQuery;
+  const { fetchNextPage, hasNextPage, isFetching, isFetchNextPageError } = screenQuery;
+  const firstResult = screenQuery.data?.pages[0];
+  const screen = firstResult?.type === "screen" ? firstResult.screen : undefined;
+  const products = Array.from(new Map(
+    (screenQuery.data?.pages ?? []).flatMap((result) =>
+      (recommendationsFrom(result)?.products ?? []).map((product) => [product.id, product] as const)),
+  ).values());
+
   useEffect(() => {
     const target = loadMoreRef.current;
-    if (!target) return;
+    if (!target || !hasNextPage || isFetching || isFetchNextPageError) return;
     const observer = new IntersectionObserver((entries) => {
-      if (entries[0]?.isIntersecting && hasNextPage && !isFetchingNextPage) {
-        void fetchNextPage();
-      }
+      if (entries[0]?.isIntersecting) void fetchNextPage();
     }, { rootMargin: "320px 0px" });
     observer.observe(target);
     return () => observer.disconnect();
-  }, [fetchNextPage, hasNextPage, isFetchingNextPage]);
+  }, [fetchNextPage, hasNextPage, isFetching, isFetchNextPageError]);
+
+  const retryScreen = () => void screenQuery.refetch();
+
+  const recommendationFooter = (
+    <>
+      <div ref={loadMoreRef} className="h-8" aria-hidden="true" />
+      {isFetchNextPageError ? (
+        <ApiErrorState error={screenQuery.error} onRetry={() => void fetchNextPage()} retryLabel="추천 더 불러오기 다시 시도" />
+      ) : hasNextPage || screenQuery.isFetchingNextPage ? (
+        <LoadingState className="min-h-20" label="추천 상품을 더 불러오는 중입니다." />
+      ) : null}
+    </>
+  );
 
   return (
     <PageLayout className="pt-0">
-      <section className="py-5">
-        {eventsQuery.isError ? (
-          <ApiErrorState error={eventsQuery.error} onRetry={() => void eventsQuery.refetch()} retryLabel="이벤트 다시 시도" />
-        ) : events.length ? (
-          <EventCarousel events={events} />
-        ) : eventsQuery.isLoading ? (
-          <LoadingState className="min-h-52 md:min-h-72" label="이벤트를 불러오는 중입니다." />
-        ) : <p className="rounded-md border border-border-subtle bg-surface-raised p-6 text-sm text-content-secondary">진행 중인 이벤트가 없습니다.</p>}
-      </section>
-
-      <section className="rounded-surface border border-border-subtle bg-surface-raised p-3 shadow-card" aria-label="홈 카테고리와 이벤트">
-        {homeCategoryChipsQuery.isError ? <ApiErrorState className="m-3" error={homeCategoryChipsQuery.error} onRetry={() => void homeCategoryChipsQuery.refetch()} retryLabel="카테고리 다시 시도" /> : null}
-        {homeCategoryChipsQuery.isLoading ? <LoadingState className="min-h-20" label="카테고리를 불러오는 중입니다." /> : null}
-        {homeCategoryChipsQuery.isSuccess && displayHomeCategoryChips.length === 0 ? <p className="p-3 text-sm text-content-secondary">표시할 홈 카테고리가 없습니다.</p> : null}
-        {displayHomeCategoryChips.length > 0 ? <HomeCategoryChips chips={displayHomeCategoryChips} /> : null}
-      </section>
-      {homePlacementsQuery.isLoading ? <LoadingState className="min-h-24" label="맞춤 혜택을 불러오는 중입니다." /> : (
-        <HomeContextTextCard
-          card={homePlacementsQuery.data?.context_text.card}
-          token={effectiveToken}
-          memberID={memberID}
-        />
-      )}
-      {homeSectionsQuery.isLoading ? <LoadingState className="min-h-40" label="홈 상품 구좌를 불러오는 중입니다." /> : null}
-      {homeSectionsQuery.isError ? <ApiErrorState className="my-7" error={homeSectionsQuery.error} onRetry={() => void homeSectionsQuery.refetch()} retryLabel="홈 구좌 다시 시도" /> : null}
-      {homeSectionsQuery.isSuccess && displayHomeSections.length === 0 ? <p className="py-7 text-sm text-content-secondary">표시할 홈 상품 구좌가 없습니다.</p> : null}
-      {displayHomeSections.map((section, index) => (
-        <ProductCarouselSection
-          key={section.id || section.api_url}
-          title={section.title}
-          description={section.description ?? ""}
-          products={homeSectionQueries[index]?.data ?? []}
-          isLoading={homeSectionQueries[index]?.isLoading ?? false}
-          isSuccess={homeSectionQueries[index]?.isSuccess ?? false}
-          error={homeSectionQueries[index]?.error}
-          onRetry={() => void homeSectionQueries[index]?.refetch()}
-          edgeChevronControls={usesEdgeChevronControls(section)}
-        />
-      ))}
-      {homePlacementsQuery.isLoading || homePlacementsQuery.data?.feature_card.card ? (
-        <section className="py-2" aria-label="홈 추천 카드">
-          {homePlacementsQuery.isLoading ? <LoadingState className="min-h-44" label="추천 카드를 불러오는 중입니다." /> : <HomeFeatureCard card={homePlacementsQuery.data?.feature_card.card} token={effectiveToken} memberID={memberID} />}
-        </section>
-      ) : null}
-
-      <section id="recommendations" className="scroll-mt-20 py-7">
-        <div className="mb-4 flex items-end justify-between">
-          <div>
-            <h2 className="text-xl font-bold">{recommendationTitle}</h2>
-            <p className="mt-1 text-sm text-content-secondary">{recommendationDescription}</p>
-            {effectiveToken && profileQuery.isError ? <p className="mt-1 text-xs font-bold text-status-warning">회원 이름을 불러오지 못했지만 추천 결과는 그대로 표시합니다.</p> : null}
-          </div>
-        </div>
-        {recommendationQuery.isError ? (
-          <ApiErrorState error={recommendationQuery.error} onRetry={() => void recommendationQuery.refetch()} retryLabel="추천 다시 시도" />
-        ) : recommendationQuery.isLoading ? (
-          <LoadingState className="min-h-64" label="추천 상품을 불러오는 중입니다." />
-        ) : recommendationProducts.length ? (
-          <div className="grid grid-cols-2 gap-x-3 gap-y-7 md:grid-cols-4 md:gap-x-5">
-            {recommendationProducts.map((product) => (
-              <ProductCard key={product.id} product={product} />
-            ))}
-          </div>
-        ) : recommendationQuery.isSuccess ? (
-          <EmptyState
-            icon={<Sparkles className="size-7" />}
-            title="표시할 추천 상품이 없습니다"
-            description="다른 상품을 둘러보면 취향에 맞는 추천을 준비해드릴게요."
-          />
-        ) : null}
-        <div ref={loadMoreRef} className="h-8" aria-hidden="true" />
-        {recommendationQuery.hasNextPage || recommendationQuery.isFetchingNextPage ? (
-          <LoadingState className="min-h-20" label="추천 상품을 더 불러오는 중입니다." />
-        ) : null}
-      </section>
+      {screen ? (
+        screen.sections.length ? (
+          <HomeScreenSections sections={screen.sections} token={effectiveToken} memberID={memberID}
+            onRetry={retryScreen} recommendationProducts={products} recommendationFooter={recommendationFooter} />
+        ) : (
+          <EmptyState className="my-7" title="현재 표시할 홈 콘텐츠가 없습니다"
+            action={<ButtonLink href="/products">상품 둘러보기</ButtonLink>} />
+        )
+      ) : screenQuery.isError ? (
+        <ApiErrorState className="my-7" error={screenQuery.error} onRetry={retryScreen} retryLabel="홈 다시 시도" />
+      ) : <LoadingState className="min-h-64" label="홈 화면을 불러오는 중입니다." />}
     </PageLayout>
   );
+}
+
+export function HomeScreenSections({
+  sections, token, memberID, onRetry: retryScreen, recommendationProducts, recommendationFooter,
+}: {
+  sections: HomeScreenSection[];
+  token?: string | null;
+  memberID?: number | null;
+  onRetry?: () => void;
+  recommendationProducts?: Product[];
+  recommendationFooter?: ReactNode;
+}) {
+  function renderSection(section: HomeScreenSection) {
+    switch (section.type) {
+      case "events":
+        return (
+          <section key={section.id} className="py-5">
+            {section.unavailable ? (
+              <ApiErrorState error={new Error("이벤트를 불러오지 못했습니다.")} onRetry={retryScreen} retryLabel="이벤트 다시 시도" />
+            ) : section.events.length ? <EventCarousel events={section.events} /> : (
+              <p className="rounded-md border border-border-subtle bg-surface-raised p-6 text-sm text-content-secondary">진행 중인 이벤트가 없습니다.</p>
+            )}
+          </section>
+        );
+      case "categories":
+        return (
+          <section key={section.id} className="rounded-surface border border-border-subtle bg-surface-raised p-3 shadow-card" aria-label="홈 카테고리와 이벤트">
+            {section.unavailable ? (
+              <ApiErrorState className="m-3" error={new Error("카테고리를 불러오지 못했습니다.")} onRetry={retryScreen} retryLabel="카테고리 다시 시도" />
+            ) : section.chips.length ? <HomeCategoryChips chips={section.chips} /> : (
+              <p className="p-3 text-sm text-content-secondary">표시할 홈 카테고리가 없습니다.</p>
+            )}
+          </section>
+        );
+      case "context-card":
+        return <HomeContextTextCard key={section.id} card={section.card} token={token} memberID={memberID} />;
+      case "feature-card":
+        return (
+          <section key={section.id} className="py-2" aria-label="홈 추천 카드">
+            <HomeFeatureCard card={section.card} token={token} memberID={memberID} />
+          </section>
+        );
+      case "product-carousel":
+        return (
+          <ProductCarouselSection
+            key={section.id}
+            title={section.title}
+            description={section.description}
+            products={section.products}
+            isLoading={false}
+            isSuccess={!section.unavailable}
+            error={section.unavailable ? new Error("상품을 불러오지 못했습니다.") : undefined}
+            onRetry={retryScreen}
+            edgeChevronControls={section.edge_chevrons}
+          />
+        );
+      case "carousel-message":
+        return section.unavailable ? (
+          <ApiErrorState key={section.id} className="my-7" error={new Error("홈 구좌를 불러오지 못했습니다.")} onRetry={retryScreen} retryLabel="홈 구좌 다시 시도" />
+        ) : <p key={section.id} className="py-7 text-sm text-content-secondary">표시할 홈 상품 구좌가 없습니다.</p>;
+      case "recommendations": {
+        const products = recommendationProducts ?? section.page?.products ?? [];
+        return (
+          <section key={section.id} id="recommendations" className="scroll-mt-20 py-7">
+            <div className="mb-4">
+              <h2 className="text-xl font-bold">{section.title}</h2>
+              <p className="mt-1 text-sm text-content-secondary">{section.description}</p>
+            </div>
+            {!section.page ? (
+              <ApiErrorState error={new Error("추천 상품을 불러오지 못했습니다.")} onRetry={retryScreen} retryLabel="추천 다시 시도" />
+            ) : products.length ? (
+              <div className="grid grid-cols-2 gap-x-3 gap-y-7 md:grid-cols-4 md:gap-x-5">
+                {products.map((product) => <ProductCard key={product.id} product={product} />)}
+              </div>
+            ) : (
+              <EmptyState icon={<Sparkles className="size-7" />} title="표시할 추천 상품이 없습니다" description="다른 상품을 둘러보면 취향에 맞는 추천을 준비해드릴게요." />
+            )}
+            {recommendationFooter}
+          </section>
+        );
+      }
+    }
+  }
+
+  return <>{sections.map(renderSection)}</>;
 }
 
 const EVENT_AUTOPLAY_INTERVAL_MS = 3_000;
@@ -461,7 +414,7 @@ export function ProductCarouselSection({
   isLoading: boolean;
   isSuccess: boolean;
   error: unknown;
-  onRetry: () => void;
+  onRetry?: () => void;
   edgeChevronControls: boolean;
 }) {
   const carouselRef = useRef<HTMLDivElement | null>(null);

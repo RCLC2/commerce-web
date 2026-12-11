@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api } from "@/lib/api";
+import { homeScreenApi, homeScreenSchema, type HomeRecommendationPage } from "@/lib/api/home-screen";
 import { useSessionStore } from "@/lib/session-store";
 import type { HomeCategoryChip, Product } from "@/lib/types";
 import { HomePage } from "./home-page";
@@ -33,13 +33,7 @@ beforeEach(() => {
   ControlledIntersectionObserver.instances = [];
   vi.stubGlobal("IntersectionObserver", ControlledIntersectionObserver);
   useSessionStore.setState({ hydrated: true, accessToken: null, memberID: null, role: null, sellerContext: null });
-  vi.spyOn(api, "listEvents").mockResolvedValue([]);
-  vi.spyOn(api, "listHomeCategoryChips").mockResolvedValue([]);
-  vi.spyOn(api, "listHomeSections").mockResolvedValue([]);
-  vi.spyOn(api, "homePlacements").mockResolvedValue({
-    context_text: { status: "EMPTY" },
-    feature_card: { status: "EMPTY" },
-  });
+  vi.spyOn(homeScreenApi, "homeScreen").mockResolvedValue(homeScreenResponse());
 });
 
 afterEach(() => {
@@ -49,6 +43,28 @@ afterEach(() => {
 });
 
 describe("HomePage recommendations", () => {
+  it("offers product browsing when the home screen has no renderable sections", async () => {
+    vi.mocked(homeScreenApi.homeScreen).mockResolvedValue(homeScreenSchema.parse({ sections: [] }));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><HomePage /></QueryClientProvider>);
+
+    expect(await screen.findByText("현재 표시할 홈 콘텐츠가 없습니다")).toBeVisible();
+    expect(screen.getByRole("link", { name: "상품 둘러보기" })).toHaveAttribute("href", "/products");
+  });
+
+  it("renders sections in server order and ignores an unsupported section", async () => {
+    const { sections } = homeScreenResponse();
+    vi.mocked(homeScreenApi.homeScreen).mockResolvedValue(homeScreenSchema.parse({
+      sections: [sections[1], { id: "future", type: "new-section" }, sections[0]],
+    }));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><HomePage /></QueryClientProvider>);
+
+    const recommendations = await screen.findByRole("heading", { name: "서버가 정한 추천 제목" });
+    const categories = screen.getByRole("region", { name: "홈 카테고리와 이벤트" });
+    expect(recommendations.compareDocumentPosition(categories) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("groups 12 sorted mobile category chips into fixed-height snap pages with accessible page dots", async () => {
     const categoryChips = [
       categoryChip({ id: 3, sequence: 3, title: "과일", href: "/categories/fruit" }),
@@ -56,8 +72,7 @@ describe("HomePage recommendations", () => {
       categoryChip({ id: 2, sequence: 2, title: "가을 행사", href: "/events/autumn", chip_type: "CATEGORY_EVENT" }),
       ...Array.from({ length: 9 }, (_, index) => categoryChip({ id: index + 4, sequence: index + 4, title: `카테고리 ${index + 4}`, href: `/categories/${index + 4}` })),
     ];
-    vi.spyOn(api, "listHomeCategoryChips").mockResolvedValue(categoryChips);
-    vi.spyOn(api, "listPopularProducts").mockResolvedValue([]);
+    vi.mocked(homeScreenApi.homeScreen).mockResolvedValue(homeScreenResponse(categoryChips.sort((a, b) => a.sequence - b.sequence)));
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
     render(
@@ -125,8 +140,7 @@ describe("HomePage recommendations", () => {
       href: "/events/last",
       chip_type: "CATEGORY_EVENT",
     });
-    vi.spyOn(api, "listHomeCategoryChips").mockResolvedValue(categoryChips);
-    vi.spyOn(api, "listPopularProducts").mockResolvedValue([]);
+    vi.mocked(homeScreenApi.homeScreen).mockResolvedValue(homeScreenResponse(categoryChips.sort((a, b) => a.sequence - b.sequence)));
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
     render(
@@ -148,10 +162,9 @@ describe("HomePage recommendations", () => {
   });
 
   it("keeps a single fixed two-row stage without page controls for up to eight category chips", async () => {
-    vi.spyOn(api, "listHomeCategoryChips").mockResolvedValue(
+    vi.mocked(homeScreenApi.homeScreen).mockResolvedValue(homeScreenResponse(
       Array.from({ length: 6 }, (_, index) => categoryChip({ id: index + 1, sequence: index + 1, title: `카테고리 ${index + 1}` })),
-    );
-    vi.spyOn(api, "listPopularProducts").mockResolvedValue([]);
+    ));
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
     render(
@@ -168,10 +181,9 @@ describe("HomePage recommendations", () => {
   });
 
   it("fills every leading page with eight chips before leaving the final remainder page", async () => {
-    vi.spyOn(api, "listHomeCategoryChips").mockResolvedValue(
+    vi.mocked(homeScreenApi.homeScreen).mockResolvedValue(homeScreenResponse(
       Array.from({ length: 17 }, (_, index) => categoryChip({ id: index + 1, sequence: index + 1, title: `카테고리 ${index + 1}` })),
-    );
-    vi.spyOn(api, "listPopularProducts").mockResolvedValue([]);
+    ));
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
     render(
@@ -198,7 +210,6 @@ describe("HomePage recommendations", () => {
   });
 
   it("does not expose a category slider or page controls when the category response is empty", async () => {
-    vi.spyOn(api, "listPopularProducts").mockResolvedValue([]);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
     render(
@@ -214,8 +225,7 @@ describe("HomePage recommendations", () => {
   });
 
   it("does not expose a category slider or page controls when the category request fails", async () => {
-    vi.spyOn(api, "listHomeCategoryChips").mockRejectedValue(new Error("category request failed"));
-    vi.spyOn(api, "listPopularProducts").mockResolvedValue([]);
+    vi.mocked(homeScreenApi.homeScreen).mockResolvedValue(homeScreenResponse([], { products: [] }, true));
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
     render(
@@ -232,9 +242,8 @@ describe("HomePage recommendations", () => {
 
   it("loads the next recommendation page when the sentinel enters the viewport", async () => {
     const firstPage = Array.from({ length: 12 }, (_, index) => product(index + 1));
-    const listPopularProducts = vi.spyOn(api, "listPopularProducts")
-      .mockResolvedValueOnce(firstPage)
-      .mockResolvedValueOnce([product(13)]);
+    vi.mocked(homeScreenApi.homeScreen).mockResolvedValue(homeScreenResponse([], { products: firstPage, next_offset: 12 }));
+    const pageRequest = vi.spyOn(homeScreenApi, "homeRecommendationPage").mockResolvedValue({ products: [product(13)] });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
     render(
@@ -244,19 +253,19 @@ describe("HomePage recommendations", () => {
     );
 
     await screen.findByText("상품 12");
-    expect(listPopularProducts).toHaveBeenNthCalledWith(1, { limit: 12, offset: 0 });
+    expect(homeScreenApi.homeScreen).toHaveBeenCalledTimes(1);
+    expect(pageRequest).not.toHaveBeenCalled();
 
     ControlledIntersectionObserver.instances.at(-1)?.intersect();
 
     await screen.findByText("상품 13");
-    await waitFor(() => expect(listPopularProducts).toHaveBeenNthCalledWith(2, { limit: 12, offset: 12 }));
+    await waitFor(() => expect(pageRequest).toHaveBeenCalledWith(12, null, expect.any(AbortSignal)));
   });
 
   it("stops when an older backend repeats the first page", async () => {
     const firstPage = Array.from({ length: 12 }, (_, index) => product(index + 1));
-    const listPopularProducts = vi.spyOn(api, "listPopularProducts")
-      .mockResolvedValueOnce(firstPage)
-      .mockResolvedValueOnce(firstPage);
+    vi.mocked(homeScreenApi.homeScreen).mockResolvedValue(homeScreenResponse([], { products: firstPage, next_offset: 12 }));
+    const pageRequest = vi.spyOn(homeScreenApi, "homeRecommendationPage").mockResolvedValue({ products: firstPage, next_offset: 24 });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
     render(
@@ -268,12 +277,19 @@ describe("HomePage recommendations", () => {
     await screen.findByText("상품 12");
     ControlledIntersectionObserver.instances.at(-1)?.intersect();
 
-    await waitFor(() => expect(listPopularProducts).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(pageRequest).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.getAllByText(/^상품 \d+$/)).toHaveLength(12));
     ControlledIntersectionObserver.instances.at(-1)?.intersect();
-    await waitFor(() => expect(listPopularProducts).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(pageRequest).toHaveBeenCalledTimes(1));
   });
 });
+
+function homeScreenResponse(chips: HomeCategoryChip[] = [], page: HomeRecommendationPage = { products: [] }, unavailable = false) {
+  return homeScreenSchema.parse({ sections: [
+    { id: "categories", type: "categories", chips, unavailable },
+    { id: "recommendations", type: "recommendations", title: "서버가 정한 추천 제목", description: "", page },
+  ] });
+}
 
 function product(id: number): Product {
   return {

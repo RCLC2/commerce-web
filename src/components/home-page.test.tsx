@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CMSHomeSection, CommerceEvent, Product } from "@/lib/types";
-import { EventCarousel, ProductCarouselSection, usesEdgeChevronControls } from "./home-page";
+import type { CommerceEvent, Product } from "@/lib/types";
+import { EventCarousel, ProductCarouselSection } from "./home-page";
 
 vi.mock("./safe-image", () => ({
   SafeImage: ({ alt }: { alt: string }) => <div role="img" aria-label={alt} />,
@@ -102,17 +102,6 @@ describe("EventCarousel", () => {
 });
 
 describe("ProductCarouselSection", () => {
-  it("uses edge chevrons only for popular or promotion CMS endpoints", () => {
-    const section = (api_url: string) => ({ id: 1, sequence: 1, title: "상품", api_url, status: "ACTIVE" }) satisfies CMSHomeSection;
-
-    expect(usesEdgeChevronControls(section("/api/v1/products/popular?limit=8"))).toBe(true);
-    expect(usesEdgeChevronControls(section("https://commerce.example/api/v1/products/promotions"))).toBe(true);
-    expect(usesEdgeChevronControls(section("/api/v1/products/popular/"))).toBe(true);
-    expect(usesEdgeChevronControls(section("/api/v1/products/latest"))).toBe(false);
-    expect(usesEdgeChevronControls(section("/api/v1/products?sort=popular"))).toBe(false);
-    expect(usesEdgeChevronControls(section("http://["))).toBe(false);
-  });
-
   it.each(["인기 상품", "프로모션 상품"])("moves the %s carousel with sm+ event-style overlay chevrons", (title) => {
     render(
       <ProductCarouselSection

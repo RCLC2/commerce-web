@@ -2,6 +2,7 @@ import type { CommerceEvent, Product } from "./types";
 
 export type EventSort = "RECOMMENDED" | "POPULAR" | "NEWEST" | "PRICE_ASC" | "PRICE_DESC";
 export type EventProductDisplayMode = "PRODUCT_GRID" | "MARKET_CAROUSELS";
+export type EventDetailSection = "hero" | "benefits" | "products";
 
 export type EventReward = {
   id: number;
@@ -18,6 +19,7 @@ export type EventFilterOption = { id: number; name: string };
 
 export type EventDetail = CommerceEvent & {
   design_variant: string;
+  sections: EventDetailSection[];
   product_display: {
     enabled: boolean;
     mode: EventProductDisplayMode;

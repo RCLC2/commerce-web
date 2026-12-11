@@ -29,8 +29,8 @@ export function HomeContextTextCard({
     },
     onSuccess: async () => {
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.homePlacements(memberID) }),
-        queryClient.invalidateQueries({ queryKey: ["pdp-review-banner"] }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.homeScreen(memberID) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.pdpScreens }),
         queryClient.invalidateQueries({ queryKey: queryKeys.coupons(memberID) }),
         queryClient.invalidateQueries({ queryKey: queryKeys.issuableCoupons(memberID) }),
       ]);
@@ -120,7 +120,7 @@ export function PDPReviewBanner({
 }) {
   if (!card) return null;
   return (
-    <section className="py-6" aria-label="리뷰 아래 추천 배너">
+    <section className="py-6" aria-label="상품 상세 추천 배너">
       <HomeFeatureCard card={card} token={token} memberID={memberID} compact />
     </section>
   );

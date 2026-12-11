@@ -38,6 +38,21 @@ describe("catalogApi backend contracts", () => {
     await expect(catalogApi.getProduct(1)).resolves.toMatchObject({ delivery: { expected_arrival_date: "2026-09-29" } });
   });
 
+  it("reads member-aware PDP sections in server order and ignores unknown types", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({
+      detail: { product: { id: 1, market_id: 2, category_id: 3, name: "상품", description: "", base_price: 10_000, status: "SELLING" } },
+      sections: [{ type: "overview" }, { type: "future-pdp-block" }, { type: "details" }, { type: "reviews" }],
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(catalogApi.getPDPScreen(1, "member-token")).resolves.toMatchObject({
+      detail: { id: 1 },
+      sections: [{ type: "overview" }, { type: "details" }, { type: "reviews" }],
+    });
+    expect(fetchMock.mock.calls[0][0]).toContain("/api/v1/products/1/screen");
+    expect(new Headers(fetchMock.mock.calls[0][1].headers).get("Authorization")).toBe("Bearer member-token");
+  });
+
   it("loads popular products when the Elasticsearch display returns null badge chips", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify([{
       id: 1,

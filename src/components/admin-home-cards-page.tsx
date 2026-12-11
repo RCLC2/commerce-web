@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import { apiErrorMessage } from "@/lib/api-client";
 import type { HomeCard } from "@/lib/api/home-placements";
 import { AdminAuthRequired, adminLinks, useAdminToken } from "./admin-console";
+import { AdminHomeLayout } from "./admin-home-layout";
 import { ConsoleHeader, ConsoleLayout, ConsoleSection, DataTable, StatusBadge } from "./console-layout";
 import { Input, Select } from "./ui/input";
 import { Button } from "./ui/button";
@@ -55,9 +56,10 @@ export function AdminHomeCardsPage() {
   return (
     <ConsoleLayout title="관리자" subtitle="플랫폼 운영 콘솔" links={adminLinks}>
       <ConsoleHeader
-        title="홈 구좌 카드"
-        description="홈 전용 텍스트 광고와 홈·상품 상세 리뷰 하단에 함께 사용하는 쿠폰·이벤트 카드를 등록합니다. 대상과 발급 이력을 반영한 실제 노출은 서버가 결정합니다."
+        title="홈 구좌"
+        description="홈 화면 배치와 쿠폰·이벤트 카드를 관리합니다."
       />
+      <AdminHomeLayout token={token} />
       <ConsoleSection className="mt-5" title="카드 등록" description="버튼 문구와 이동 URL은 함께 입력하세요. 쿠폰·이벤트 참조 ID는 해당 카드 유형에서만 사용됩니다.">
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
           <Field label="구좌">

@@ -16,6 +16,7 @@ import {
   reviewSummarySchema,
 } from "./contracts/schemas";
 import { normalizePublicProduct } from "./normalizers/contracts";
+import { resolvedHomeCardSchema } from "./home-placements";
 
 const productDetailSchema = z.object({
   product: productSchema,
@@ -39,6 +40,40 @@ const marketShelfSchema = z.object({
 const similarProductsSchema = z.object({
   items: z.array(plpProductSchema),
 });
+
+const pdpSectionSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("overview") }),
+  z.object({ type: z.literal("market-shelf"), shelf: marketShelfSchema.transform((shelf) => ({
+    ...shelf, items: shelf.items.map(normalizePublicProduct),
+  })) }),
+  z.object({ type: z.literal("reviews") }),
+  z.object({ type: z.literal("review-banner"), banner: resolvedHomeCardSchema }),
+  z.object({ type: z.literal("details") }),
+  z.object({ type: z.literal("similar-products"), products: z.array(plpProductSchema).transform((items) => items.map(normalizePublicProduct)) }),
+]);
+
+const pdpScreenSchema = z.object({
+  detail: productDetailSchema.transform(normalizeProductDetail),
+  sections: z.array(z.unknown()).transform((sections) => sections.flatMap((section) => {
+    const parsed = pdpSectionSchema.safeParse(section);
+    return parsed.success ? [parsed.data] : [];
+  })).refine((sections) => sections.some(({ type }) => type === "overview"), "상품 구매 영역이 필요합니다."),
+});
+
+export type PDPScreen = z.infer<typeof pdpScreenSchema>;
+export type PDPSection = z.infer<typeof pdpSectionSchema>;
+
+function normalizeProductDetail(detail: z.infer<typeof productDetailSchema>) {
+  return normalizePublicProduct({
+    ...detail.product,
+    discount_price: detail.product.discount_price || discountPriceFromLowest(detail.product.base_price, detail.lowest_price),
+    shipping_type: detail.product.shipping_type || detail.delivery_type || "NORMAL",
+    delivery_type: detail.delivery_type ?? detail.product.delivery_type,
+    delivery_label: detail.delivery_label ?? detail.product.delivery_label,
+    delivery: detail.delivery,
+    today_shipping_available: detail.today_shipping_available ?? detail.product.today_shipping_available,
+  });
+}
 
 const parseProducts = async (path: string) =>
   (await requestParsed(z.array(plpProductSchema), path)).map(normalizePublicProduct);
@@ -109,17 +144,9 @@ export const catalogApi = {
   listPromotionProducts: () => parseProducts("/api/v1/products/promotions"),
   listLatestProducts: () => parseProducts("/api/v1/products/latest"),
   getProduct: (id: number, token?: string) =>
-    requestParsed(productDetailSchema, `/api/v1/products/${id}`, { token }).then((detail) => normalizePublicProduct({
-      ...detail.product,
-      discount_price: detail.product.discount_price
-        || discountPriceFromLowest(detail.product.base_price, detail.lowest_price),
-      shipping_type: detail.product.shipping_type || detail.delivery_type || "NORMAL",
-      delivery_type: detail.delivery_type ?? detail.product.delivery_type,
-      delivery_label: detail.delivery_label ?? detail.product.delivery_label,
-      delivery: detail.delivery,
-      today_shipping_available:
-        detail.today_shipping_available ?? detail.product.today_shipping_available,
-    })),
+    requestParsed(productDetailSchema, `/api/v1/products/${id}`, { token }).then(normalizeProductDetail),
+  getPDPScreen: (id: number, token?: string | null, signal?: AbortSignal) =>
+    requestParsed(pdpScreenSchema, `/api/v1/products/${id}/screen`, { token, signal, credentials: "include", cache: "no-store" }),
   getProductReviews: (id: number) =>
     requestParsed(z.array(reviewSchema), `/api/v1/products/${id}/reviews`),
   getProductReviewSummary: (id: number) =>

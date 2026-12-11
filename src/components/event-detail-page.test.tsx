@@ -39,6 +39,7 @@ const event: EventDetail = {
   starts_at: null,
   ends_at: null,
   design_variant: "BENEFIT_FOCUS",
+  sections: ["hero", "products"],
   rewards: [],
   product_display: {
     enabled: true,
@@ -72,6 +73,27 @@ afterEach(() => {
 });
 
 describe("EventDetailPage product controls", () => {
+  it("puts products before benefits when the server requests that order", async () => {
+    vi.mocked(api.getEvent).mockResolvedValue({
+      ...event, sections: ["hero", "products", "benefits"],
+      rewards: [{ id: 1, event_id: event.id, reward_type: "COUPON", reward_id: 9, title: "할인 혜택", description: "", button_label: "받기", sequence: 0 }],
+    });
+    mountEventPage();
+
+    const products = await screen.findByRole("heading", { name: "기획전 상품" });
+    const benefits = screen.getByRole("heading", { name: "이벤트 혜택" });
+    expect(products.compareDocumentPosition(benefits) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("does not fetch products when the server omits the products section", async () => {
+    vi.mocked(api.getEvent).mockResolvedValue({ ...event, sections: ["hero"] });
+    mountEventPage();
+
+    expect(await screen.findByRole("heading", { name: event.title })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "기획전 상품" })).not.toBeInTheDocument();
+    expect(api.listEventProducts).not.toHaveBeenCalled();
+  });
+
   it("uses filter chips for market and category while retaining the compact sort control", async () => {
     mountEventPage();
 

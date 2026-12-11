@@ -22,20 +22,20 @@ const optionalResolvedFields = {
   event_id: z.number().int().positive().optional(),
 };
 export const resolvedHomeCardSchema = z.discriminatedUnion("source", [
-  z.strictObject({
+  z.object({
     source: z.literal("PLATFORM"),
     id: z.number().int().positive(),
     card_type: homeCardTypeSchema,
     ...optionalResolvedFields,
   }),
-  z.strictObject({
+  z.object({
     source: z.literal("AD"),
     card_type: z.enum(["PRODUCT_CARD", "BANNER"]),
     decision: adDecisionSchema,
   }),
 ]);
 
-export const homeSlotSchema = z.strictObject({
+export const homeSlotSchema = z.object({
   status: z.enum(["FILLED", "EMPTY", "UNAVAILABLE"]),
   card: resolvedHomeCardSchema.optional(),
   error: z.string().optional(),
@@ -48,7 +48,7 @@ export const homeSlotSchema = z.strictObject({
   }
 });
 
-export const homePlacementsSchema = z.strictObject({
+export const homePlacementsSchema = z.object({
   context_text: homeSlotSchema,
   feature_card: homeSlotSchema,
 });
