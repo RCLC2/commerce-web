@@ -31,16 +31,6 @@ function recommendationsFrom(result: HomePageResult) {
   return result.screen.sections.find((section) => section.type === "recommendations")?.page;
 }
 
-function nextRecommendationOffset(lastResult: HomePageResult, results: HomePageResult[]) {
-  const page = recommendationsFrom(lastResult);
-  if (page?.next_offset === undefined) return undefined;
-
-  const previousIDs = new Set(results.slice(0, -1).flatMap((result) =>
-    recommendationsFrom(result)?.products.map((product) => product.id) ?? [],
-  ));
-  return page.products.every((product) => previousIDs.has(product.id)) ? undefined : page.next_offset;
-}
-
 function HomeCategoryChipLink({ chip, className }: { chip: HomeCategoryChip; className?: string }) {
   return (
     <Link
@@ -157,13 +147,17 @@ export function HomePage() {
     queryFn: async ({ pageParam, signal }): Promise<HomePageResult> => pageParam === null
       ? { type: "screen", screen: await homeScreenApi.homeScreen(requestID, effectiveToken, signal) }
       : { type: "recommendations", page: await homeScreenApi.homeRecommendationPage(pageParam, effectiveToken, signal) },
-    getNextPageParam: nextRecommendationOffset,
+    getNextPageParam: (lastResult, _results, lastOffset) => {
+      const nextOffset = recommendationsFrom(lastResult)?.next_offset;
+      return nextOffset !== undefined && nextOffset > (lastOffset ?? 0) ? nextOffset : undefined;
+    },
     enabled: hydrated,
     retry: false,
     refetchOnWindowFocus: false,
   });
 
   const { fetchNextPage, hasNextPage, isFetching, isFetchNextPageError } = screenQuery;
+  const pageCount = screenQuery.data?.pages.length ?? 0;
   const firstResult = screenQuery.data?.pages[0];
   const screen = firstResult?.type === "screen" ? firstResult.screen : undefined;
   const products = Array.from(new Map(
@@ -179,7 +173,7 @@ export function HomePage() {
     }, { rootMargin: "320px 0px" });
     observer.observe(target);
     return () => observer.disconnect();
-  }, [fetchNextPage, hasNextPage, isFetching, isFetchNextPageError]);
+  }, [fetchNextPage, hasNextPage, isFetching, isFetchNextPageError, pageCount]);
 
   const retryScreen = () => void screenQuery.refetch();
 

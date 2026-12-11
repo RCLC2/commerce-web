@@ -262,10 +262,28 @@ describe("HomePage recommendations", () => {
     await waitFor(() => expect(pageRequest).toHaveBeenCalledWith(12, null, expect.any(AbortSignal)));
   });
 
-  it("stops when an older backend repeats the first page", async () => {
+  it("continues across an empty recommendation page with a forward offset", async () => {
+    vi.mocked(homeScreenApi.homeScreen).mockResolvedValue(homeScreenResponse([], { products: [], next_offset: 12 }));
+    const pageRequest = vi.spyOn(homeScreenApi, "homeRecommendationPage")
+      .mockResolvedValueOnce({ products: [], next_offset: 24 })
+      .mockResolvedValueOnce({ products: [product(25)] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(<QueryClientProvider client={client}><HomePage /></QueryClientProvider>);
+
+    await waitFor(() => expect(ControlledIntersectionObserver.instances).toHaveLength(1));
+    ControlledIntersectionObserver.instances[0]?.intersect();
+    await waitFor(() => expect(ControlledIntersectionObserver.instances).toHaveLength(2));
+    ControlledIntersectionObserver.instances[1]?.intersect();
+
+    expect(await screen.findByText("상품 25")).toBeVisible();
+    expect(pageRequest.mock.calls.map(([offset]) => offset)).toEqual([12, 24]);
+  });
+
+  it("stops when the backend repeats the current recommendation offset", async () => {
     const firstPage = Array.from({ length: 12 }, (_, index) => product(index + 1));
     vi.mocked(homeScreenApi.homeScreen).mockResolvedValue(homeScreenResponse([], { products: firstPage, next_offset: 12 }));
-    const pageRequest = vi.spyOn(homeScreenApi, "homeRecommendationPage").mockResolvedValue({ products: firstPage, next_offset: 24 });
+    const pageRequest = vi.spyOn(homeScreenApi, "homeRecommendationPage").mockResolvedValue({ products: firstPage, next_offset: 12 });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
     render(
@@ -275,12 +293,14 @@ describe("HomePage recommendations", () => {
     );
 
     await screen.findByText("상품 12");
-    ControlledIntersectionObserver.instances.at(-1)?.intersect();
+    const observer = ControlledIntersectionObserver.instances.at(-1);
+    observer?.intersect();
 
     await waitFor(() => expect(pageRequest).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.getAllByText(/^상품 \d+$/)).toHaveLength(12));
-    ControlledIntersectionObserver.instances.at(-1)?.intersect();
-    await waitFor(() => expect(pageRequest).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByRole("status", { name: "추천 상품을 더 불러오는 중입니다." })).not.toBeInTheDocument());
+    expect(observer?.disconnect).toHaveBeenCalledTimes(1);
+    expect(ControlledIntersectionObserver.instances).toHaveLength(1);
   });
 });
 
