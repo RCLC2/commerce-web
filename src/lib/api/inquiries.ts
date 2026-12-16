@@ -55,10 +55,24 @@ export const inquirySchema = z.object({
   satisfaction_response: satisfactionResponseSchema.optional(),
 });
 
+const inquiryResponseContextSchema = z.object({
+  message_id: z.number().int().positive(),
+  status: z.enum(["PENDING", "READY", "UNAVAILABLE"]),
+  retry_at: z.string().optional(),
+  sections: z.array(z.object({
+    topic: z.enum(["ORDER", "DELIVERY", "COUPON", "ACCOUNT"]),
+    status: z.enum(["READY", "MISSING", "UNAVAILABLE"]),
+    rows: z.array(z.object({ label: z.string(), value: z.string() })),
+  })),
+});
+
+export type InquiryResponseContext = z.infer<typeof inquiryResponseContextSchema>;
+
 export const operatorInquirySchema = inquirySchema.extend({
   member_email: z.string().email(),
   order_code: z.string().optional(),
   market_name: z.string().optional(),
+  response_context: inquiryResponseContextSchema.optional(),
 });
 
 const inquiryPageSchema = z.object({
