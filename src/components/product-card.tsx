@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { Store } from "lucide-react";
+import type { Ref } from "react";
 import type { Product, ProductBadgeTone } from "@/lib/types";
 import { couponPriceForProduct } from "@/lib/product-card-pricing";
 import { ProductCardPrice } from "./product-card-price";
@@ -13,17 +14,19 @@ export function ProductCard({
   compact = false,
   recentlyViewed = false,
   onVisit,
+  articleRef,
 }: {
   product: Product;
   imageAspect?: string;
   compact?: boolean;
   recentlyViewed?: boolean;
   onVisit?: () => void;
+  articleRef?: Ref<HTMLElement>;
 }) {
   const couponPrice = couponPriceForProduct(product);
 
   return (
-    <article className="group min-w-0">
+    <article ref={articleRef} className="group min-w-0">
       <Link href={`/products/${product.id}`} className="block" onClick={onVisit}>
         <div className={`relative ${imageAspect} overflow-hidden rounded-control bg-surface-subtle ${recentlyViewed ? "ring-2 ring-inset ring-action-primary" : ""}`}>
           {recentlyViewed ? <span className="absolute left-2 top-2 z-10 rounded-full bg-action-primary px-2 py-1 text-xs font-bold text-content-inverse">최근 본 상품</span> : null}

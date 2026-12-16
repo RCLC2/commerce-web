@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { getApiBaseUrl } from "../api-base-url";
 import { requestParsed, requestVoid } from "../api-client";
 import type { Product } from "../types";
 import { eventSchema, homeCategoryChipSchema, plpMarketSummarySchema, productSchema } from "./contracts/schemas";
@@ -10,9 +11,18 @@ const homeProductsSchema: z.ZodType<Product[]> = z.array(productSchema.extend({
   market: plpMarketSummarySchema.optional(),
 })).transform((products) => products.map(normalizePublicProduct));
 
+const homeRecommendationObservationSchema = z.object({
+  token: z.string().min(1).max(16_384),
+  items: z.array(z.object({
+    product_id: z.number().int().positive(),
+    position: z.number().int().nonnegative(),
+  })).min(1).max(100),
+});
+
 export const homeRecommendationPageSchema = z.object({
   products: homeProductsSchema,
   next_offset: z.number().int().positive().optional(),
+  observation: homeRecommendationObservationSchema.optional().catch(undefined),
 });
 
 const homeScreenSectionSchema = z.discriminatedUnion("type", [
@@ -63,6 +73,11 @@ export const homeScreenSchema = z.object({
 export type HomeScreen = z.infer<typeof homeScreenSchema>;
 export type HomeScreenSection = z.infer<typeof homeScreenSectionSchema>;
 export type HomeRecommendationPage = z.infer<typeof homeRecommendationPageSchema>;
+type HomeRecommendationObservation = z.infer<typeof homeRecommendationObservationSchema>;
+type HomeRecommendationObservationPayload = {
+  token: string;
+  items: Array<HomeRecommendationObservation["items"][number] & { display_position?: number }>;
+};
 
 export const homeScreenApi = {
   homeScreen: async (requestID: string, token?: string | null, signal?: AbortSignal) => {
@@ -81,4 +96,27 @@ export const homeScreenApi = {
     requestParsed(homeRecommendationPageSchema, `${endpoint}/recommendations?offset=${offset}`, {
       token, signal, credentials: "include",
     }),
+  recordRecommendationObservation: async (
+    observation: HomeRecommendationObservationPayload,
+    audienceToken: string | null,
+    signal: AbortSignal,
+  ): Promise<"accepted" | "retryable" | "unauthorized" | "rejected"> => {
+    const headers = new Headers({ "Content-Type": "application/json" });
+    if (audienceToken) headers.set("Authorization", `Bearer ${audienceToken}`);
+    // A background observation failure must not expire the foreground shopping session.
+    try {
+      const response = await fetch(`${getApiBaseUrl()}${endpoint}/recommendation-observations`, {
+        method: "POST",
+        credentials: "include",
+        signal,
+        headers,
+        body: JSON.stringify(observation),
+      });
+      if (response.status === 204) return "accepted";
+      if (response.status === 401) return "unauthorized";
+      return response.status >= 500 ? "retryable" : "rejected";
+    } catch {
+      return signal.aborted ? "rejected" : "retryable";
+    }
+  },
 };

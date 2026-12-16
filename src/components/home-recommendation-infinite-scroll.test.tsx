@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { Ref } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { homeScreenApi, homeScreenSchema, type HomeRecommendationPage } from "@/lib/api/home-screen";
 import { useSessionStore } from "@/lib/session-store";
@@ -7,7 +8,11 @@ import type { HomeCategoryChip, Product } from "@/lib/types";
 import { HomePage } from "./home-page";
 
 vi.mock("./advertising/sponsored-placement", () => ({ SponsoredPlacement: () => null }));
-vi.mock("./product-card", () => ({ ProductCard: ({ product }: { product: Product }) => <div>{product.name}</div> }));
+vi.mock("./product-card", () => ({
+  ProductCard: ({ product, articleRef }: { product: Product; articleRef?: Ref<HTMLElement> }) => (
+    <article ref={articleRef}>{product.name}</article>
+  ),
+}));
 vi.mock("./safe-image", () => ({ SafeImage: ({ alt }: { alt: string }) => <div role="img" aria-label={alt} /> }));
 
 class ControlledIntersectionObserver implements IntersectionObserver {
@@ -24,14 +29,20 @@ class ControlledIntersectionObserver implements IntersectionObserver {
     ControlledIntersectionObserver.instances.push(this);
   }
 
-  intersect() {
-    this.callback([{ isIntersecting: true } as IntersectionObserverEntry], this);
+  intersect(target?: Element) {
+    const entry = { target, time: performance.now(), isIntersecting: true, intersectionRatio: 0.5, isVisible: true };
+    this.callback([entry as unknown as IntersectionObserverEntry], this);
   }
+}
+
+class VisibleIntersectionEntry {
+  get isVisible() { return false; }
 }
 
 beforeEach(() => {
   ControlledIntersectionObserver.instances = [];
   vi.stubGlobal("IntersectionObserver", ControlledIntersectionObserver);
+  vi.stubGlobal("IntersectionObserverEntry", VisibleIntersectionEntry);
   useSessionStore.setState({ hydrated: true, accessToken: null, memberID: null, role: null, sellerContext: null });
   vi.spyOn(homeScreenApi, "homeScreen").mockResolvedValue(homeScreenResponse());
 });
@@ -260,6 +271,132 @@ describe("HomePage recommendations", () => {
 
     await screen.findByText("상품 13");
     await waitFor(() => expect(pageRequest).toHaveBeenCalledWith(12, null, expect.any(AbortSignal)));
+  });
+
+  it("preserves the first page's observation for duplicate cards and sends only rendered items", async () => {
+    vi.mocked(homeScreenApi.homeScreen).mockResolvedValue(homeScreenResponse([], {
+      products: [product(1)], next_offset: 12,
+      observation: { token: "first", items: [{ product_id: 1, position: 0 }, { product_id: 99, position: 1 }] },
+    }));
+    vi.spyOn(homeScreenApi, "homeRecommendationPage").mockResolvedValue({
+      products: [product(1), product(13)],
+      observation: { token: "next", items: [{ product_id: 1, position: 12 }, { product_id: 13, position: 13 }] },
+    });
+    const record = vi.spyOn(homeScreenApi, "recordRecommendationObservation").mockResolvedValue("accepted");
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><HomePage /></QueryClientProvider>);
+
+    const first = await screen.findByText("상품 1", { exact: true });
+    const firstObserver = ControlledIntersectionObserver.instances.find((observer) => observer.observe.mock.calls.some(([target]) => target === first));
+    expect(firstObserver).toBeDefined();
+    const sentinel = ControlledIntersectionObserver.instances.find((observer) => observer.observe.mock.calls.some(([target]) => target !== first));
+    expect(sentinel).toBeDefined();
+    act(() => sentinel?.intersect());
+    const next = await screen.findByText("상품 13", { exact: true });
+    const nextObserver = ControlledIntersectionObserver.instances.find((observer) => observer.observe.mock.calls.some(([target]) => target === next));
+    expect(nextObserver).toBeDefined();
+    expect(firstObserver?.disconnect).toHaveBeenCalledTimes(1);
+    expect(record).not.toHaveBeenCalled();
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      act(() => {
+        firstObserver?.intersect(first);
+        nextObserver?.intersect(next);
+        vi.advanceTimersByTime(1_000);
+        firstObserver?.intersect(first);
+        nextObserver?.intersect(next);
+      });
+      expect(record.mock.calls.map(([payload, audienceToken]) => [payload, audienceToken])).toEqual([
+        [{ token: "first", items: [{ product_id: 1, position: 0, display_position: 0 }] }, null],
+        [{ token: "next", items: [{ product_id: 13, position: 13, display_position: 1 }] }, null],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("uses a refreshed bearer for the same member without opening a new home screen decision", async () => {
+    useSessionStore.setState({ memberID: 7, accessToken: "original-token" });
+    vi.mocked(homeScreenApi.homeScreen).mockResolvedValue(homeScreenResponse([], {
+      products: [product(1)],
+      observation: { token: "same-member-decision", items: [{ product_id: 1, position: 0 }] },
+    }));
+    const record = vi.spyOn(homeScreenApi, "recordRecommendationObservation").mockResolvedValue("accepted");
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><HomePage /></QueryClientProvider>);
+
+    const card = await screen.findByText("상품 1", { exact: true });
+    const observer = ControlledIntersectionObserver.instances.at(-1);
+    expect(observer).toBeDefined();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      act(() => {
+        observer?.intersect(card);
+        vi.advanceTimersByTime(500);
+      });
+      act(() => useSessionStore.setState({ accessToken: "refreshed-token" }));
+      expect(ControlledIntersectionObserver.instances.at(-1)).toBe(observer);
+      act(() => vi.advanceTimersByTime(499));
+      expect(record).not.toHaveBeenCalled();
+      act(() => {
+        vi.advanceTimersByTime(1);
+        observer?.intersect(card);
+      });
+      expect(record).toHaveBeenCalledExactlyOnceWith({
+        token: "same-member-decision", items: [{ product_id: 1, position: 0, display_position: 0 }],
+      }, "refreshed-token", expect.any(AbortSignal));
+      expect(homeScreenApi.homeScreen).toHaveBeenCalledExactlyOnceWith(
+        expect.stringMatching(/^home-/), "original-token", expect.any(AbortSignal),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("fetches a fresh decision after a member-to-guest-to-same-member round trip", async () => {
+    useSessionStore.setState({ memberID: 7, accessToken: "old-bearer" });
+    vi.mocked(homeScreenApi.homeScreen)
+      .mockResolvedValueOnce(homeScreenResponse([], {
+        products: [product(31)],
+        observation: { token: "old-decision", items: [{ product_id: 31, position: 0 }] },
+      }))
+      .mockResolvedValueOnce(homeScreenResponse([], { products: [product(32)] }))
+      .mockResolvedValueOnce(homeScreenResponse([], {
+        products: [product(33)],
+        observation: { token: "fresh-decision", items: [{ product_id: 33, position: 0 }] },
+      }));
+    const record = vi.spyOn(homeScreenApi, "recordRecommendationObservation").mockResolvedValue("accepted");
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    render(<QueryClientProvider client={client}><HomePage /></QueryClientProvider>);
+
+    const oldCard = await screen.findByText("상품 31", { exact: true });
+    const oldObserver = ControlledIntersectionObserver.instances.at(-1);
+    act(() => {
+      oldObserver?.intersect(oldCard);
+      useSessionStore.setState({ memberID: null, accessToken: null });
+    });
+    await screen.findByText("상품 32", { exact: true });
+    act(() => useSessionStore.setState({ memberID: 7, accessToken: "new-bearer" }));
+    const card = await screen.findByText("상품 33", { exact: true });
+    expect(screen.queryByText("상품 31", { exact: true })).not.toBeInTheDocument();
+    const [first, guest, latest] = vi.mocked(homeScreenApi.homeScreen).mock.calls;
+    expect([first[0], guest[0], latest[0]]).toEqual([first[0], first[0], first[0]]);
+    expect([first[1], guest[1], latest[1]]).toEqual(["old-bearer", null, "new-bearer"]);
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      act(() => {
+        ControlledIntersectionObserver.instances.at(-1)?.intersect(card);
+        vi.advanceTimersByTime(1_000);
+        ControlledIntersectionObserver.instances.at(-1)?.intersect(card);
+      });
+      expect(record).toHaveBeenCalledExactlyOnceWith({
+        token: "fresh-decision", items: [{ product_id: 33, position: 0, display_position: 0 }],
+      }, "new-bearer", expect.any(AbortSignal));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("continues across an empty recommendation page with a forward offset", async () => {
