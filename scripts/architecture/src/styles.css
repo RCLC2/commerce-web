@@ -1,0 +1,171 @@
+@import "tailwindcss" source(none);
+@source "./";
+
+/* Refactoring UI + Toss Cool-Grey Unified Token System
+ * - Strictly 3 WCAG AA verified text colors (>= 4.5:1)
+ * - Two-part elevation shadows (cast + contact)
+ * - Global Korean word-break: keep-all to prevent awkward mid-word wraps
+ */
+:root {
+  color-scheme: light dark;
+  --text-primary: #191f28;
+  --text-secondary: #4e5968;
+  --text-tertiary: #5c6773;
+  --surface-page: #ffffff;
+  --surface-subtle: #f2f4f6;
+  --surface-canvas: #f9fafb;
+  --border-subtle: #e5e8eb;
+  --border-control: #c5ccd6;
+  --primary: #0066ff;
+  --primary-hover: #0054d1;
+  --primary-text-on-tint: #004ec4;
+  --primary-tint: #ebf3ff;
+  --shadow-card: 0 1px 2px rgba(25, 31, 40, 0.08), 0 4px 12px rgba(25, 31, 40, 0.05);
+  --shadow-lifted: 0 3px 6px rgba(25, 31, 40, 0.08), 0 12px 24px rgba(25, 31, 40, 0.1);
+  --shadow-modal: 0 5px 10px rgba(25, 31, 40, 0.06), 0 16px 36px rgba(25, 31, 40, 0.16);
+  font-family:
+    "Wanted Sans Variable",
+    "Wanted Sans",
+    "Pretendard",
+    "Apple SD Gothic Neo",
+    -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
+}
+
+[data-theme="dark"] {
+  --text-primary: #f4f5f7;
+  --text-secondary: #b8c0cc;
+  --text-tertiary: #949ea8;
+  --surface-page: #111318;
+  --surface-subtle: #181b22;
+  --surface-canvas: #14171d;
+  --border-subtle: #282e39;
+  --border-control: #434d5e;
+  --primary: #3b82f6;
+  --primary-hover: #2563eb;
+  --primary-text-on-tint: #93c5fd;
+  --primary-tint: #162642;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4), 0 4px 12px rgba(0, 0, 0, 0.28);
+  --shadow-lifted: 0 4px 10px rgba(0, 0, 0, 0.45), 0 14px 28px rgba(0, 0, 0, 0.35);
+  --shadow-modal: 0 6px 14px rgba(0, 0, 0, 0.5), 0 20px 44px rgba(0, 0, 0, 0.55);
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  background-color: var(--surface-page);
+  color: var(--text-primary);
+  overflow-x: hidden;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+.wds-node-card {
+  transition:
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms ease,
+    border-color 180ms ease,
+    box-shadow 200ms ease;
+}
+
+.wds-node-card:hover {
+  transform: translateY(-2px);
+}
+
+.wds-node-card[data-selected="true"] {
+  transform: translateY(-2px);
+}
+
+.promo-bento-card {
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 240ms ease;
+}
+
+.promo-bento-card:hover {
+  transform: translateY(-3px);
+}
+
+@keyframes promoFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.promo-hero-enter {
+  animation: promoFadeUp 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.promo-hero-enter-delay-1 {
+  animation: promoFadeUp 480ms 80ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes archDashFlow {
+  from {
+    stroke-dashoffset: 20;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.arch-edge-flow {
+  animation: archDashFlow 1.25s linear infinite;
+}
+
+@keyframes archDrawerIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.arch-drawer-in {
+  animation: archDrawerIn 180ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .arch-edge-flow,
+  .arch-drawer-in,
+  .promo-hero-enter,
+  .promo-hero-enter-delay-1 {
+    animation: none;
+  }
+  .wds-node-card,
+  .promo-bento-card {
+    transition: opacity 150ms ease;
+  }
+  .wds-node-card:hover,
+  .wds-node-card[data-selected="true"],
+  .promo-bento-card:hover {
+    transform: none;
+  }
+}

@@ -6,7 +6,7 @@ const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
   {
-    files: ["scripts/design-system/src/**/*.{ts,tsx}"],
+    files: ["scripts/design-system/src/**/*.{ts,tsx}", "scripts/architecture/src/**/*.{ts,tsx}"],
     rules: {
       "@next/next/no-img-element": "off",
       "@next/next/no-html-link-for-pages": "off",
