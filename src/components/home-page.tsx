@@ -3,7 +3,7 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Package, Sparkles, Store } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { homeScreenApi, type HomeRecommendationPage, type HomeScreen, type HomeScreenSection } from "@/lib/api/home-screen";
 import { cryptoSafeID } from "@/lib/ad-events";
 import { getEffectiveToken } from "@/lib/auth-token";
@@ -15,6 +15,7 @@ import { ApiErrorState } from "./api-error-state";
 import { ProductCard } from "./product-card";
 import { ProductCardPrice } from "./product-card-price";
 import { HomeContextTextCard, HomeFeatureCard } from "./home-placement-cards";
+import { ObservedHomeRecommendationCard, type RecommendationObservationItem } from "./observed-home-recommendation-card";
 import { PageLayout } from "./page-layout";
 import { SafeImage } from "./safe-image";
 import { Button } from "./ui/button";
@@ -26,9 +27,36 @@ type HomePageResult =
   | { type: "screen"; screen: HomeScreen }
   | { type: "recommendations"; page: HomeRecommendationPage };
 
+type HomeRecommendationCard = {
+  product: Product;
+  observation?: RecommendationObservationItem;
+};
+
 function recommendationsFrom(result: HomePageResult) {
   if (result.type === "recommendations") return result.page;
   return result.screen.sections.find((section) => section.type === "recommendations")?.page;
+}
+
+function collectRecommendationCards(results: HomePageResult[]): HomeRecommendationCard[] {
+  const cards = new Map<number, HomeRecommendationCard>();
+  for (const result of results) {
+    const page = recommendationsFrom(result);
+    if (!page) continue;
+    const pageItems = new Map(page.observation?.items.map((item) => [item.product_id, item.position]));
+    for (const product of page.products) {
+      const previous = cards.get(product.id);
+      if (previous) {
+        cards.set(product.id, { ...previous, product });
+        continue;
+      }
+      const position = pageItems.get(product.id);
+      cards.set(product.id, {
+        product,
+        observation: page.observation && position !== undefined ? { token: page.observation.token, position } : undefined,
+      });
+    }
+  }
+  return Array.from(cards.values());
 }
 
 function HomeCategoryChipLink({ chip, className }: { chip: HomeCategoryChip; className?: string }) {
@@ -135,14 +163,22 @@ function HomeCategoryChips({ chips }: { chips: HomeCategoryChip[] }) {
 }
 
 export function HomePage() {
+  const memberID = useSessionStore((state) => state.memberID);
+  const authenticated = useSessionStore((state) => Boolean(state.accessToken));
+  const [requestID] = useState(() => `home-${cryptoSafeID()}`);
+  return <HomePageAudience key={`${memberID ?? "guest"}:${authenticated}`} requestID={requestID} />;
+}
+
+function HomePageAudience({ requestID }: { requestID: string }) {
   const token = useSessionStore((state) => state.accessToken);
   const memberID = useSessionStore((state) => state.memberID);
   const hydrated = useSessionStore((state) => state.hydrated);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
-  const [requestID] = useState(() => `home-${cryptoSafeID()}`);
+  const attemptedObservations = useRef(new Set<string>());
+  const [audienceEpoch] = useState(() => cryptoSafeID());
   const effectiveToken = getEffectiveToken(token);
   const screenQuery = useInfiniteQuery({
-    queryKey: [...queryKeys.homeScreen(memberID), requestID],
+    queryKey: [...queryKeys.homeScreen(memberID), requestID, audienceEpoch],
     initialPageParam: null as number | null,
     queryFn: async ({ pageParam, signal }): Promise<HomePageResult> => pageParam === null
       ? { type: "screen", screen: await homeScreenApi.homeScreen(requestID, effectiveToken, signal) }
@@ -160,10 +196,7 @@ export function HomePage() {
   const pageCount = screenQuery.data?.pages.length ?? 0;
   const firstResult = screenQuery.data?.pages[0];
   const screen = firstResult?.type === "screen" ? firstResult.screen : undefined;
-  const products = Array.from(new Map(
-    (screenQuery.data?.pages ?? []).flatMap((result) =>
-      (recommendationsFrom(result)?.products ?? []).map((product) => [product.id, product] as const)),
-  ).values());
+  const recommendationCards = collectRecommendationCards(screenQuery.data?.pages ?? []);
 
   useEffect(() => {
     const target = loadMoreRef.current;
@@ -193,7 +226,8 @@ export function HomePage() {
       {screen ? (
         screen.sections.length ? (
           <HomeScreenSections sections={screen.sections} token={effectiveToken} memberID={memberID}
-            onRetry={retryScreen} recommendationProducts={products} recommendationFooter={recommendationFooter} />
+            onRetry={retryScreen} recommendationCards={recommendationCards} recommendationFooter={recommendationFooter}
+            attemptedObservations={attemptedObservations} />
         ) : (
           <EmptyState className="my-7" title="현재 표시할 홈 콘텐츠가 없습니다"
             action={<ButtonLink href="/products">상품 둘러보기</ButtonLink>} />
@@ -206,14 +240,15 @@ export function HomePage() {
 }
 
 export function HomeScreenSections({
-  sections, token, memberID, onRetry: retryScreen, recommendationProducts, recommendationFooter,
+  sections, token, memberID, onRetry: retryScreen, recommendationCards, recommendationFooter, attemptedObservations,
 }: {
   sections: HomeScreenSection[];
   token?: string | null;
   memberID?: number | null;
   onRetry?: () => void;
-  recommendationProducts?: Product[];
+  recommendationCards?: HomeRecommendationCard[];
   recommendationFooter?: ReactNode;
+  attemptedObservations?: RefObject<Set<string>>;
 }) {
   function renderSection(section: HomeScreenSection) {
     switch (section.type) {
@@ -264,7 +299,7 @@ export function HomeScreenSections({
           <ApiErrorState key={section.id} className="my-7" error={new Error("홈 구좌를 불러오지 못했습니다.")} onRetry={retryScreen} retryLabel="홈 구좌 다시 시도" />
         ) : <p key={section.id} className="py-7 text-sm text-content-secondary">표시할 홈 상품 구좌가 없습니다.</p>;
       case "recommendations": {
-        const products = recommendationProducts ?? section.page?.products ?? [];
+        const cards: HomeRecommendationCard[] = recommendationCards ?? section.page?.products.map((product) => ({ product })) ?? [];
         return (
           <section key={section.id} id="recommendations" className="scroll-mt-20 py-7">
             <div className="mb-4">
@@ -273,9 +308,12 @@ export function HomeScreenSections({
             </div>
             {!section.page ? (
               <ApiErrorState error={new Error("추천 상품을 불러오지 못했습니다.")} onRetry={retryScreen} retryLabel="추천 다시 시도" />
-            ) : products.length ? (
+            ) : cards.length ? (
               <div className="grid grid-cols-2 gap-x-3 gap-y-7 md:grid-cols-4 md:gap-x-5">
-                {products.map((product) => <ProductCard key={product.id} product={product} />)}
+                {cards.map(({ product, observation }, displayPosition) => observation && attemptedObservations ? (
+                  <ObservedHomeRecommendationCard key={product.id} product={product} observation={observation}
+                    displayPosition={displayPosition} memberID={memberID ?? null} authenticated={Boolean(token)} attempted={attemptedObservations} />
+                ) : <ProductCard key={product.id} product={product} />)}
               </div>
             ) : (
               <EmptyState icon={<Sparkles className="size-7" />} title="표시할 추천 상품이 없습니다" description="다른 상품을 둘러보면 취향에 맞는 추천을 준비해드릴게요." />
