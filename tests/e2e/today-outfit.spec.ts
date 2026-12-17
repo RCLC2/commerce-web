@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Route } from "@playwright/test";
 
 const dayStart = 1_788_091_200;
 const daySeconds = 86_400;
@@ -121,6 +121,37 @@ test.describe("today outfit", () => {
     await slider.dispatchEvent("pointerdown", { clientX: 300 });
     await slider.dispatchEvent("pointerup", { clientX: 100 });
     await expect(page.getByText("01 / 05", { exact: true })).toBeVisible();
+  });
+
+  test("keeps mobile product cards opaque and clickable over a late-loading outfit image", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const [look] = outfitFixture.looks;
+    await page.route("**/api/v1/outfits/today?**", (route) => route.fulfill({
+      json: { ...outfitFixture, looks: [{ ...look, image_url: "/late-outfit.svg" }] },
+    }));
+    const pendingImage = Promise.withResolvers<Route>();
+    await page.route("**/late-outfit.svg", (route) => pendingImage.resolve(route));
+    await page.goto("/today-outfit", { waitUntil: "domcontentloaded" });
+
+    const slider = page.getByRole("region", { name: "오늘의 코디 1개" });
+    const card = slider.getByRole("button", { name: /아우터 실제 상품 1, 상품 목록에서 보기/ });
+    await card.scrollIntoViewIfNeeded();
+    const imageRoute = await pendingImage.promise;
+    const surface = await slider.getByRole("article").evaluate((article) => getComputedStyle(article).backgroundColor);
+    await expect(card).toHaveCSS("background-color", surface);
+    await card.click({ trial: true });
+    await page.mouse.move(0, 0);
+
+    await imageRoute.fulfill({ path: "public/images/fashion-placeholder.svg" });
+    const image = slider.getByRole("img", { name: "오늘의 AI 코디 연출 이미지" });
+    await expect(image).toHaveCSS("opacity", "1");
+    await expect(image).toHaveAccessibleDescription(look.image_disclosure);
+    const stageBottom = await slider.getByTestId("outfit-image-stage").evaluate((stage) => stage.getBoundingClientRect().bottom);
+    const labelTop = await slider.getByText(look.image_disclosure).evaluate((label) => label.getBoundingClientRect().top);
+    expect(labelTop).toBeGreaterThanOrEqual(stageBottom);
+    await expect(card).toHaveCSS("background-color", surface);
+    await card.click();
+    await expect(page.locator('[data-selected="true"]')).toContainText("아우터 실제 상품 1");
   });
 
   test("keeps the five-item bottom navigation visible on desktop", async ({ page }) => {
