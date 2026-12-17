@@ -154,6 +154,42 @@ test.describe("today outfit", () => {
     await expect(page.locator('[data-selected="true"]')).toContainText("아우터 실제 상품 1");
   });
 
+  test("keeps product text above the illustration during and after a mobile swipe", async ({ page }) => {
+    await page.setViewportSize({ width: 393, height: 852 });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.goto("/today-outfit");
+    const slider = page.getByRole("region", { name: "오늘의 코디 5개" });
+    await slider.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    const transition = await slider.evaluateHandle(async (el) => {
+      el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", clientX: 300 }));
+      el.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerType: "touch", clientX: 100 }));
+      await new Promise(requestAnimationFrame);
+      const slide = el.getAnimations({ subtree: true }).find(
+        (animation) => animation instanceof CSSTransition && animation.transitionProperty === "transform",
+      );
+      if (!slide?.effect) throw new Error("Expected a slide transition");
+      slide.pause();
+      slide.currentTime = Number(slide.effect.getTiming().duration) / 2;
+      return slide;
+    });
+
+    const image = slider.getByRole("img", { name: "오늘의 AI 코디 연출 이미지" });
+    await expect(image).toHaveCSS("opacity", "1");
+    const name = slider.getByText("아우터 실제 상품 2", { exact: true });
+    // A pointer-transparent illustration can hide the text even when hit testing succeeds.
+    async function checkText() {
+      const visible = await name.screenshot();
+      const foreground = await name.screenshot({ style: '[data-testid="outfit-image-stage"] > :not(button) { visibility: hidden !important; }' });
+      expect(visible.equals(foreground), "The illustration must not obscure the product name").toBe(true);
+    }
+    await checkText();
+    await transition.evaluate(async (slide) => {
+      slide.play();
+      await slide.finished;
+    });
+    await checkText();
+  });
+
   test("keeps the five-item bottom navigation visible on desktop", async ({ page }) => {
     await page.goto("/today-outfit");
 

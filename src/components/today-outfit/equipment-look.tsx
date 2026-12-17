@@ -36,17 +36,20 @@ export function EquipmentLook({
           <p className="text-xs font-bold tracking-normal text-action-primary">코디 {String(position).padStart(2, "0")} · 날씨에 맞는 스타일</p>
         </div>
 
-        <div className="pointer-events-none absolute left-1/2 top-[47%] h-72 w-72 -translate-x-1/2 -translate-y-1/2 rounded-full border border-dashed border-action-primary/35 shadow-[0_0_0_34px_rgba(255,228,230,0.28)] sm:h-80 sm:w-80" />
-        <div className="pointer-events-none absolute left-1/2 top-[47%] z-0 h-[400px] w-[300px] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-feature bg-surface-subtle shadow-float sm:h-[440px] sm:w-[330px]">
-          <SafeImage
-            src={look.image_url}
-            alt="오늘의 AI 코디 연출 이미지"
-            aria-describedby={disclosureID}
-            fill
-            unoptimized
-            sizes="(max-width: 640px) 300px, 330px"
-            className="object-cover"
-          />
+        {/* 슬라이드가 움직일 때 그림에 별도 transform을 만들지 않고 높이의 47% 지점에 맞춘다. */}
+        <div className="pointer-events-none absolute inset-x-0 top-0 bottom-[6%] -z-10 grid grid-cols-1 place-items-center">
+          <div className="col-start-1 row-start-1 h-72 w-72 rounded-full border border-dashed border-action-primary/35 shadow-[0_0_0_34px_rgba(255,228,230,0.28)] sm:h-80 sm:w-80" />
+          <div className="relative col-start-1 row-start-1 h-[400px] w-[300px] rounded-feature bg-surface-subtle shadow-float sm:h-[440px] sm:w-[330px]">
+            <SafeImage
+              src={look.image_url}
+              alt="오늘의 AI 코디 연출 이미지"
+              aria-describedby={disclosureID}
+              fill
+              unoptimized
+              sizes="(max-width: 640px) 300px, 330px"
+              className="rounded-feature object-cover"
+            />
+          </div>
         </div>
 
         {look.items.map((item) => (
