@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Route } from "@playwright/test";
 
 const dayStart = 1_788_091_200;
 const daySeconds = 86_400;
@@ -121,6 +121,73 @@ test.describe("today outfit", () => {
     await slider.dispatchEvent("pointerdown", { clientX: 300 });
     await slider.dispatchEvent("pointerup", { clientX: 100 });
     await expect(page.getByText("01 / 05", { exact: true })).toBeVisible();
+  });
+
+  test("keeps mobile product cards opaque and clickable over a late-loading outfit image", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const [look] = outfitFixture.looks;
+    await page.route("**/api/v1/outfits/today?**", (route) => route.fulfill({
+      json: { ...outfitFixture, looks: [{ ...look, image_url: "/late-outfit.svg" }] },
+    }));
+    const pendingImage = Promise.withResolvers<Route>();
+    await page.route("**/late-outfit.svg", (route) => pendingImage.resolve(route));
+    await page.goto("/today-outfit", { waitUntil: "domcontentloaded" });
+
+    const slider = page.getByRole("region", { name: "오늘의 코디 1개" });
+    const card = slider.getByRole("button", { name: /아우터 실제 상품 1, 상품 목록에서 보기/ });
+    await card.scrollIntoViewIfNeeded();
+    const imageRoute = await pendingImage.promise;
+    const surface = await slider.getByRole("article").evaluate((article) => getComputedStyle(article).backgroundColor);
+    await expect(card).toHaveCSS("background-color", surface);
+    await card.click({ trial: true });
+    await page.mouse.move(0, 0);
+
+    await imageRoute.fulfill({ path: "public/images/fashion-placeholder.svg" });
+    const image = slider.getByRole("img", { name: "오늘의 AI 코디 연출 이미지" });
+    await expect(image).toHaveCSS("opacity", "1");
+    await expect(image).toHaveAccessibleDescription(look.image_disclosure);
+    const stageBottom = await slider.getByTestId("outfit-image-stage").evaluate((stage) => stage.getBoundingClientRect().bottom);
+    const labelTop = await slider.getByText(look.image_disclosure).evaluate((label) => label.getBoundingClientRect().top);
+    expect(labelTop).toBeGreaterThanOrEqual(stageBottom);
+    await expect(card).toHaveCSS("background-color", surface);
+    await card.click();
+    await expect(page.locator('[data-selected="true"]')).toContainText("아우터 실제 상품 1");
+  });
+
+  test("keeps product text above the illustration during and after a mobile swipe", async ({ page }) => {
+    await page.setViewportSize({ width: 393, height: 852 });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.goto("/today-outfit");
+    const slider = page.getByRole("region", { name: "오늘의 코디 5개" });
+    await slider.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    const transition = await slider.evaluateHandle(async (el) => {
+      el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", clientX: 300 }));
+      el.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerType: "touch", clientX: 100 }));
+      await new Promise(requestAnimationFrame);
+      const slide = el.getAnimations({ subtree: true }).find(
+        (animation) => animation instanceof CSSTransition && animation.transitionProperty === "transform",
+      );
+      if (!slide?.effect) throw new Error("Expected a slide transition");
+      slide.pause();
+      slide.currentTime = Number(slide.effect.getTiming().duration) / 2;
+      return slide;
+    });
+
+    const image = slider.getByRole("img", { name: "오늘의 AI 코디 연출 이미지" });
+    await expect(image).toHaveCSS("opacity", "1");
+    const name = slider.getByText("아우터 실제 상품 2", { exact: true });
+    // A pointer-transparent illustration can hide the text even when hit testing succeeds.
+    async function checkText() {
+      const visible = await name.screenshot();
+      const foreground = await name.screenshot({ style: '[data-testid="outfit-image-stage"] > :not(button) { visibility: hidden !important; }' });
+      expect(visible.equals(foreground), "The illustration must not obscure the product name").toBe(true);
+    }
+    await checkText();
+    await transition.evaluate(async (slide) => {
+      slide.play();
+      await slide.finished;
+    });
+    await checkText();
   });
 
   test("keeps the five-item bottom navigation visible on desktop", async ({ page }) => {
