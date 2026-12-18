@@ -173,7 +173,11 @@ export function weatherThemeAt(now: number, sunrise: number, sunset: number): We
   return "night";
 }
 
-export function createFallbackWeatherForecast(now = Math.floor(Date.now() / 1000)): WeatherForecast {
+// Fixed noon KST reference epoch so static prerendering and client hydration
+// produce identical fallback weather timestamps, weekdays, and day themes.
+const DEFAULT_FALLBACK_WEATHER_EPOCH = Date.UTC(2026, 7, 31, 3, 0, 0) / 1000;
+
+export function createFallbackWeatherForecast(now = DEFAULT_FALLBACK_WEATHER_EPOCH): WeatherForecast {
   const timezone = "Asia/Seoul";
   const utcOffsetSeconds = 9 * 60 * 60;
   const daySeconds = 24 * 60 * 60;

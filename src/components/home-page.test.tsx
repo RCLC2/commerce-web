@@ -4,7 +4,9 @@ import type { CommerceEvent, Product } from "@/lib/types";
 import { EventCarousel, ProductCarouselSection } from "./home-page";
 
 vi.mock("./safe-image", () => ({
-  SafeImage: ({ alt }: { alt: string }) => <div role="img" aria-label={alt} />,
+  SafeImage: ({ alt, className, sizes }: { alt: string; className?: string; sizes?: string }) => (
+    <div role="img" aria-label={alt} className={className} data-sizes={sizes} />
+  ),
 }));
 
 const events: CommerceEvent[] = [
@@ -98,6 +100,15 @@ describe("EventCarousel", () => {
     fireEvent.blur(nextButton);
     act(() => vi.advanceTimersByTime(3_000));
     expect(screen.getByText("3/3")).toBeVisible();
+  });
+
+  it("frames desktop banners with portrait-safe upper crop focus and bounded sizes", () => {
+    render(<EventCarousel events={events} />);
+
+    const banner = screen.getByRole("img", { name: "첫 이벤트" });
+    expect(banner).toHaveClass("object-cover", "object-[50%_15%]");
+    expect(banner).toHaveAttribute("data-sizes", "(max-width: 1152px) 100vw, 1152px");
+    expect(banner.parentElement).toHaveClass("h-52", "md:h-96");
   });
 });
 

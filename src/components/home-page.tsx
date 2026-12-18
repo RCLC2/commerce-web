@@ -389,8 +389,8 @@ export function EventCarousel({ events }: { events: CommerceEvent[] }) {
       >
         {events.map((event, index) => (
           <Link key={event.id} href={`/events/${event.id}`} className="block min-w-full">
-            <div className="relative h-52 bg-surface-subtle md:h-72">
-              <SafeImage src={event.image_url} alt={event.title} fill sizes="100vw" className="object-cover" priority={index === 0} />
+            <div className="relative h-52 bg-surface-subtle md:h-96">
+              <SafeImage src={event.image_url} alt={event.title} fill sizes="(max-width: 1152px) 100vw, 1152px" className="object-cover object-[50%_15%]" priority={index === 0} />
               <div className="absolute inset-0 bg-black/30" />
               <div className="absolute bottom-0 left-0 max-w-lg p-5 text-content-inverse md:p-8">
                 <p className="text-sm font-bold">진행중인 이벤트</p>
