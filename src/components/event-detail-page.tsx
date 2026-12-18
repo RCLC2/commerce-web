@@ -169,7 +169,7 @@ export function EventDetailPage({ eventId }: { eventId: number }) {
         return (
           <section>
             <div className="relative h-[320px] overflow-hidden rounded-md bg-surface-subtle md:h-[420px]">
-              <SafeImage src={event.image_url} alt={event.title} fill sizes="100vw" className="object-cover" priority />
+              <SafeImage src={event.image_url} alt={event.title} fill sizes="(max-width: 1152px) 100vw, 1152px" className="object-cover object-[50%_15%]" priority />
               <div className={`absolute inset-0 bg-gradient-to-t ${heroTone} to-transparent`} />
               <div className="absolute inset-x-0 bottom-0 max-w-3xl p-6 text-content-inverse md:p-10">
                 <p className="text-sm font-bold">진행중 이벤트</p>

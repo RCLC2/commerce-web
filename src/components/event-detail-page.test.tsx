@@ -119,4 +119,12 @@ describe("EventDetailPage product controls", () => {
 
     expect(screen.getByLabelText("이벤트 상품 정렬")).toHaveClass("h-10", "rounded-full", "appearance-none");
   });
+
+  it("uses upper portrait crop focus and bounded sizes on the hero banner", async () => {
+    mountEventPage();
+
+    const heroImage = await screen.findByRole("img", { name: event.title });
+    expect(heroImage).toHaveClass("object-cover", "object-[50%_15%]");
+    expect(heroImage).toHaveAttribute("sizes", "(max-width: 1152px) 100vw, 1152px");
+  });
 });

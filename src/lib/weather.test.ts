@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
+  createFallbackWeatherForecast,
   normalizeCoordinates,
   normalizeOpenMeteoForecast,
   weatherPresentation,
@@ -83,5 +84,20 @@ describe("weather presentation", () => {
     expect(weatherThemeAt(sunrise + 5_000, sunrise, sunset)).toBe("day");
     expect(weatherThemeAt(sunset - 2_000, sunrise, sunset)).toBe("sunset");
     expect(weatherThemeAt(sunset + 5_000, sunrise, sunset)).toBe("night");
+  });
+
+  it("returns a deterministic fallback forecast across clock changes to prevent hydration mismatches", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-08-31T01:00:00Z"));
+      const atBuildTime = createFallbackWeatherForecast();
+
+      vi.setSystemTime(new Date("2026-12-18T04:45:00Z"));
+      const atVisitTime = createFallbackWeatherForecast();
+
+      expect(atVisitTime).toEqual(atBuildTime);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
